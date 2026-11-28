@@ -219,20 +219,20 @@ def main(game=ROM.Pong_NoFrameskip):
     print("Importing WM weights...")
     wm_path = Path(config.dir + "wm.pt")
     wm_checkpoint = torch.load(wm_path, map_location=device, weights_only=True) 
-    clean_wm_checkpoint = {
-        key.replace("_orig_mod.", ""): value
-        for key, value in wm_checkpoint.items()
-    }
-    wm.load_state_dict(clean_wm_checkpoint, strict=True)
+    # clean_wm_checkpoint = {
+    #     key.replace("_orig_mod.", ""): value
+    #     for key, value in wm_checkpoint.items()
+    # }
+    wm.load_state_dict(wm_checkpoint, strict=True)
 
     print("Importing Agent weights...")
     ag_path = Path(config.dir + "agent.pt")
     ag_checkpoint = torch.load(ag_path, map_location=device, weights_only=True) 
-    clean_ag_checkpoint = {
-        key.replace("_orig_mod.", ""): value
-        for key, value in ag_checkpoint.items()
-    }
-    agent.load_state_dict(clean_ag_checkpoint, strict=True)
+    # clean_ag_checkpoint = {
+    #     key.replace("_orig_mod.", ""): value
+    #     for key, value in ag_checkpoint.items()
+    # }
+    agent.load_state_dict(ag_checkpoint, strict=True)
 
     sacc_multi = False
     if "multi" in str(wm_path):
