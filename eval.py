@@ -188,7 +188,8 @@ def main(game=ROM.Pong_NoFrameskip):
     
     # Create eye-sacchade game wrapper env
     print("Creating env...")
-    env_selection = e.eye_env
+    if config.patch_size:
+        env_selection = e.eye_env if config.patch_size else e.atari_env
     env = env_selection(config.game, **config.env)
 
     print(f"Observation space: {env.observation_space.shape}")
