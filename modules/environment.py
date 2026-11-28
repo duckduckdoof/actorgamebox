@@ -75,8 +75,8 @@ def simple_atari_env(
             keep_dim=True
         ) if grayscale else None,
         EpisodicLifeWrapper if episodic_life else None,
-        FireResetWrapper if episodic_life and game_name == 'Breakout' else None,
-        FireLifeWrapper if not episodic_life and game_name == 'Breakout' else None,
+        FireResetWrapper if episodic_life and 'Breakout' in game_name else None,
+        FireLifeWrapper if not episodic_life and 'Breakout' in game_name  else None,
     ]
     wrappers = [w for w in wrappers if w]
     kwargs = {'full_action_space': full_action_space}
@@ -143,6 +143,8 @@ def eye_env(
             stack_size=frame_stack
         ),
         EpisodicLifeWrapper if episodic_life else None,
+        FireResetWrapper if episodic_life and 'Breakout' in game_name else None,
+        FireLifeWrapper if not episodic_life and 'Breakout' in game_name  else None,
     ]
     wrappers = [w for w in wrappers if w]
     kwargs = {'full_action_space': full_action_space}
