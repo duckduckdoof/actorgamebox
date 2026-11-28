@@ -165,7 +165,7 @@ def main(game=ROM.Pong_NoFrameskip):
     # Save models if we indicated so
     if config.save and not config.debug:
         torch.save(wm.state_dict(), Path(wandb.run.dir) / 'wm.pt')
-        torch.save(g_agent.state_dict(), Path(wandb.run.dir) / 'g_agent.pt')
+        torch.save(g_agent.state_dict(), Path(wandb.run.dir) / 'agent.pt')
         wandb.save('wm.pt')
         wandb.save('g_agent.pt')
         if config.wm_eval == "decoder":
