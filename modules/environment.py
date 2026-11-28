@@ -141,7 +141,7 @@ def eye_env(
         partial(
             gym.wrappers.FrameStackObservation,
             stack_size=frame_stack
-        ),
+        ) if frame_stack else None,
         EpisodicLifeWrapper if episodic_life else None,
         FireResetWrapper if episodic_life and 'Breakout' in game_name else None,
         FireLifeWrapper if not episodic_life and 'Breakout' in game_name  else None,
@@ -195,12 +195,12 @@ def atari_env(
         partial(
             gym.wrappers.FrameStackObservation,
             stack_size=frame_stack
-        ) if frame_stack else None
+        ) if frame_stack else None,
+        EpisodicLifeWrapper if episodic_life else None,
+        FireResetWrapper if episodic_life and 'Breakout' in game_name else None,
+        FireLifeWrapper if not episodic_life and 'Breakout' in game_name  else None,
     ]
     wrappers = [w for w in wrappers if w]
-
-    if episodic_life:
-        wrappers.append(EpisodicLifeWrapper)
 
     kwargs = {'full_action_space': full_action_space}
 
