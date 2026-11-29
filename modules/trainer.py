@@ -245,11 +245,7 @@ class SaccTrainer:
             cont_o, _ = env.reset(seed=self.seed)
 
         # Before writing the stack of eye saccades, we need to convert them back to screen coords
-        print(f"[DEBUG] normed coords: {stacked_e.shape}")
-        print(f"[DEBUG] normed coords: {stacked_e}")
         stacked_e = utils.unnorm_coords(stacked_e, self.wm.frame_height, self.wm.frame_width)
-        print(f"[DEBUG] unnormed coords: {stacked_e}")
-        print(f"[DEBUG] stacked action: {stacked_a.shape}")
         next_r, next_term, next_trunc, next_o = self.replay_buffer.step(
             stacked_a, stacked_e, next_o, next_r, next_term, next_trunc, cont_o
         )
