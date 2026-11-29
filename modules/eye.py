@@ -36,7 +36,7 @@ class BoundedGaussianPolicy(nn.Module):
         std_modules.append(nets.init_(std_head, out_init))
 
         self.mean_pred = compile_(nn.Sequential(*mean_modules))
-        self.log_std_pred = compile_(nn.Sequential(std_modules))
+        self.log_std_pred = compile_(nn.Sequential(*std_modules))
 
         # Numerical stability for std dev.
         self.log_std_min = log_std_min
