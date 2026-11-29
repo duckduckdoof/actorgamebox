@@ -240,9 +240,13 @@ class SaccAgent(nn.Module):
 
         # Add the newly selected action to the stack of copied actions
         # This applies a shift to the action stack, with the most recent action taken at the end.
+        print(f"a: {a.shape}")
+        print(f"a_stack: {a_stack.shape}")
         a_stack = torch.cat([a_stack[:, 1:], a], 1)
         stacked_a = a_stack
-        e_stack = torch.cat([a_stack[:, 1:], e], 1)
+        print(f"e: {e.shape}")
+        print(f"e_stack: {e_stack.shape}")
+        e_stack = torch.cat([e_stack[:, 1:], e], 1)
         stacked_e = e_stack
         state = AgentState((a_stack, e_stack))
         return state, stacked_a, stacked_e
