@@ -184,6 +184,16 @@ trainer:
     eval_episodes: 20
     final_eval_episodes: 100
 
+    sacc_trainer:
+      type: adamw
+      base_lr: 1e-4
+      end_lr: 1e-5
+      warmup_its: 0
+      betas: [0.9, 0.999]
+      eps: 1e-5
+      weight_decay: 0.0
+      clip: 100.0
+
     policy_trainer:
       reward_act: none
       return_norm: true

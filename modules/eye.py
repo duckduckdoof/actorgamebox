@@ -10,8 +10,10 @@ NN Design of the eye saccade module.
 """
 
 # IMPORTS
+import math
 import torch
 from torch import nn
+from torch.nn import functional as F
 from torch.distributions import Normal
 
 from modules import nets
@@ -45,24 +47,70 @@ class BoundedGaussianPolicy(nn.Module):
         log_std = self.log_std_pred(inp)
         log_std = torch.clamp(log_std, self.log_std_min, self.log_std_max)
         std = torch.exp(log_std)
-
-        norm = Normal(mean, std)
-        return norm
+        return mean, std
 
     @torch.no_grad()
-    def predict(self, stats):
-        pred_x = stats.rsample()
+    def predict(self, norm, deterministic: bool = False):
+        # Requires a normal distribution based on predicted position
+        # Squashes using tanh
+        pred_x = norm.mean if deterministic else norm.rsample()
         pred_pos = torch.tanh(pred_x)
-
-        # Log probability with Jacobian correction for tanh squashing
-        log_prob = stats.log_prob(pred_x)
-        log_prob -= torch.log(1.0 - pred_pos.pow(2) + 1e-6)
-        log_prob = log_prob.sum(dim=-1, keepdim=True)
-
-        return pred_pos, log_prob
+        return pred_pos
 
     @torch.no_grad()
     def forward(self, x):
-        stats = self.get_stats(x)
-        sample_pos, entropy = self.predict(stats)
-        return sample_pos, entropy
+        mean, std = self.get_stats(x)
+        norm = Normal(mean, std)
+        pos = self.predict(norm)
+        return pos
+
+    def entropy_loss(self, norm, x_t):
+        # Log probability with Jacobian correction for tanh squashing
+        log_det_jacobian = 2.0 * (math.log(2.0) - x_t - F.softplus(-2.0 * x_t))
+        log_prob = norm.log_prob(x_t) - log_det_jacobian
+        return log_prob.sum(dim=-1, keepdim=True)
+
+    def create_trainer(self, config, *, total_its, rng, autocast, compile_):
+        return BoundedGaussianPolicyTrainer(
+            self,
+            sacc_trainer=config,
+            total_its=total_its,
+            rng=rng,
+            autocast=autocast,
+            compile_=compile_
+        )
+
+class BoundedGaussianPolicyTrainer:
+
+    def __init__(self, bounded_gaussian_policy, sacc_trainer, *,
+                 total_its, rng, autocast, compile_):
+        self.bgp = bounded_gaussian_policy
+        self.optim = nets.Optimizer(self.bgp, **sacc_trainer, total_its=total_its, autocast=autocast)
+        # This technically isn't needed; it reflects the heading for other trainers
+        self.rng = rng
+        self._optimize = compile_(self._optimize)
+
+    def _optimize(self, x, target_x, it):
+        print(f"state: {x.shape}")
+        bgp = self.bgp
+
+        with self.autocast():
+            mean, std = bgp.get_stats(x, full_precision=True)
+            norm = Normal(mean, std)
+            print(f"norm: {norm}")
+            print(f"targets: {target_x}")
+            entropy_loss = bgp.entropy_loss(norm, target_x)
+            print(f"entropy loss: {entropy_loss}")
+
+            metrics = {
+                'entropy_loss': entropy_loss
+            }
+
+        batch_size = x.shape[0]
+        self.optim.step(entropy_loss, batch_size, it)
+        return metrics
+
+    def train(self, it, x, sacc_pos):
+        """ Trains the policy, and returns metrics. """
+        self.bgp.train()
+        return self._optimize(x, sacc_pos, it)

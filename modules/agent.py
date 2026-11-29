@@ -278,7 +278,8 @@ class SaccAgent(nn.Module):
 
 class SaccAgentTrainer:
 
-    def __init__(self, env_select, game, agent, world_model, replay_buffer, batch_size, horizon, policy_trainer,
+    def __init__(self, env_select, game, agent, world_model, replay_buffer, batch_size, horizon, 
+                policy_trainer, sacc_trainer,
                 eval_env, eval_num_parallel, eval_temperature, eval_epsilon, eval_episodes,
                 final_eval_episodes, eval_mode, *, total_its, rng, autocast, compile_=None):
         if eval_mode not in ('none', 'final', 'all'):
@@ -303,6 +304,13 @@ class SaccAgentTrainer:
 
         self.policy_trainer = agent.policy.create_trainer(
             policy_trainer,
+            total_its=total_its,
+            rng=rng,
+            autocast=autocast,
+            compile_=compile_
+        )
+        self.sacc_trainer = agent.sacc_policy.create_trainer(
+            sacc_trainer,
             total_its=total_its,
             rng=rng,
             autocast=autocast,
@@ -339,7 +347,11 @@ class SaccAgentTrainer:
             next_terms = torch.stack(next_terms, 0)
             next_rs = torch.stack(next_rs, 0)
 
-        metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, next_rs, next_terms)
+        p_metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, next_rs, next_terms)
+        # TODO: calculate the 'ideal' locations using activity in the frames
+        xs = torch.zeros_like(ys)
+        s_metrics = self.sacc_trainer.train(it, ys, xs)
+        metrics = p_metrics | s_metrics
         return metrics
 
     @torch.no_grad()
