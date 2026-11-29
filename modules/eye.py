@@ -65,6 +65,7 @@ class BoundedGaussianPolicy(nn.Module):
         return pos
 
     def entropy_loss(self, norm, x_t):
+        assert self.training
         # Log probability with Jacobian correction for tanh squashing
         log_det_jacobian = 2.0 * (math.log(2.0) - x_t - F.softplus(-2.0 * x_t))
         log_prob = norm.log_prob(x_t) - log_det_jacobian
