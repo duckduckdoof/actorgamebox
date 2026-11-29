@@ -222,7 +222,7 @@ class SaccAgent(nn.Module):
 
     @torch.no_grad()
     def start(self):
-        stack = None
+        stack = (None, None)
         state = AgentState(stack)
         return state
 
