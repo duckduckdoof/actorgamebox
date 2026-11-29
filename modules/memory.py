@@ -172,7 +172,7 @@ class SaccReplayBuffer:
 
         # B, F, 2
         # This mirrors our B, F stack of actions, since every action comes with an eye saccade.
-        self.eye = torch.zeros(eye_space, dtype=torch.uint8, device=device)
+        self.eye = torch.zeros((capacity, *eye_space), dtype=torch.uint8, device=device)
 
         # Eye movements match batch + frame stack dims
         self.acts = utils.space_zeros(act_space, capacity, device=device)
