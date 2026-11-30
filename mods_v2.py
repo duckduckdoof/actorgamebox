@@ -149,9 +149,6 @@ def main(game=ROM.Pong_NoFrameskip):
     print(f"World Model # params: {utils.num_params(wm)}")
     print(f"Game Agent  # params: {utils.num_params(g_agent)}")
 
-    print("Premature finish...")
-    return
-
     # Train agent and WM
     while not trainer.is_finished():
         metrics = trainer.train()
@@ -162,12 +159,15 @@ def main(game=ROM.Pong_NoFrameskip):
         if trainer.it == 0:
             print("Training...\n")
 
+        break
+    return
+
     # Save models if we indicated so
     if config.save and not config.debug:
         torch.save(wm.state_dict(), Path(wandb.run.dir) / 'wm.pt')
         torch.save(g_agent.state_dict(), Path(wandb.run.dir) / 'agent.pt')
         wandb.save('wm.pt')
-        wandb.save('g_agent.pt')
+        wandb.save('agent.pt')
         if config.wm_eval == "decoder":
             torch.save(trainer.wm_trainer.decoder.state_dict(), Path(wandb.run.dir) / 'decoder.pt')
             wandb.save('decoder.pt')

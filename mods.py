@@ -143,7 +143,7 @@ def main(game=ROM.Pong_NoFrameskip):
         torch.save(wm.state_dict(), Path(wandb.run.dir) / 'wm.pt')
         torch.save(g_agent.state_dict(), Path(wandb.run.dir) / 'agent.pt')
         wandb.save('wm.pt')
-        wandb.save('g_agent.pt')
+        wandb.save('agent.pt')
         if config.wm_eval == "decoder":
             torch.save(trainer.wm_trainer.decoder.state_dict(), Path(wandb.run.dir) / 'decoder.pt')
             wandb.save('decoder.pt')

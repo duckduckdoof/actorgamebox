@@ -15,8 +15,8 @@ from argparse import ArgumentParser
 from pathlib import Path
 from types import SimpleNamespace
 
-import matplotlib.pyplot as plt
 import imageio.v3 as iio
+import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from ruamel import yaml
@@ -30,7 +30,6 @@ from modules import utils
 from modules.actor_critic import ActorCriticPolicy
 from modules.agent import Agent
 from modules.wm import WorldModel
-
 
 # CONSTANTS
 DEFAULT_PATCH_COLOR = np.array([255, 255, 0])
