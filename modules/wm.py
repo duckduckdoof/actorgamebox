@@ -427,7 +427,7 @@ class SaccWorldModel(nn.Module):
 
         # (B, F, H, W, C) -> (B, F * C, H, W) F=num frames in the action stack
         o = o.detach().permute(0, 1, 4, 2, 3)
-        print(f"Original observation: {o.shape}")
+        # print(f"Original observation: {o.shape}")
 
         if o.dtype != dtype:
             was_uint8 = (o.dtype == torch.uint8)
@@ -443,7 +443,7 @@ class SaccWorldModel(nn.Module):
 
         # Add saccade patches, then flatten
         o = self.eye_patch(o, eye, self.sacc_zooms)
-        print(f"New observation post-eyepatch: {o.shape}")
+        # print(f"New observation post-eyepatch: {o.shape}")
 
         # Flatten F, C dims so we end up with (B, F*C, H, W)
         o = o.flatten(1,2)

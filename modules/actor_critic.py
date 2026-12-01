@@ -74,8 +74,6 @@ class Actor(nn.Module):
         return sample
 
     def reinforce_loss(self, stats, a, adv, mask):
-        print(f"debug mask: {type(mask)}")
-        print(f"debug mask: {mask}")
         assert self.training
         log_probs, _ = stats
 
