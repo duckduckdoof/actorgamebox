@@ -11,8 +11,9 @@ env: &game_env
   mov_scale: 20.0
   max_sacchades: 6
   sacchade_penalty: 0.0
-  multi_patch: [2.0]
+  multi_patch: null
   coord_conv: true
+  show_frame_info: false
 
 wm:
   y_dim: 512
@@ -107,24 +108,24 @@ policy:
     high: 20
 
 trainer:
-  env_steps: 300000
-  init_steps: 10000
+  env_steps: 100000
+  init_steps: 5000
   env_eps: 0.01
   env_temp: 1.0
-  wm_every: 5
-  agent_every: 5
+  wm_every: 2
+  agent_every: 2
   log_every: 100
   eval_every: 2500
 
   wm_trainer:
-    batch_size: 512
+    batch_size: 1024
 
     augmentation: null
 
     repr_optim:
       type: adamw
-      base_lr: 1.0e-4
-      end_lr: 1.5e-4
+      base_lr: 1.5e-4
+      end_lr: 1e-5
       warmup_its: 5000
       betas: [ 0.9, 0.999 ]
       eps: 1e-8
@@ -133,8 +134,8 @@ trainer:
 
     trans_optim:
       type: adamw
-      base_lr: 1.5e-4
-      end_lr: 3e-4
+      base_lr: 3e-4
+      end_lr: 1e-5
       warmup_its: 5000
       betas: [ 0.9, 0.999 ]
       eps: 1e-8
@@ -164,7 +165,7 @@ trainer:
         clip: 1000.0
 
   agent_trainer:
-    batch_size: 512
+    batch_size: 3072
     horizon: 10
 
     eval_env:
@@ -190,7 +191,7 @@ trainer:
 
       actor_optimizer:
         type: adamw
-        base_lr: 1e-7
+        base_lr: 2e-7
         end_lr: 2e-7
         warmup_its: 0
         betas: [ 0.9, 0.999 ]
@@ -200,10 +201,11 @@ trainer:
 
       critic_optimizer:
         type: adamw
-        base_lr: 1e-7
+        base_lr: 2e-7
         end_lr: 2e-7
         warmup_its: 0
         betas: [ 0.9, 0.999 ]
         eps: 1e-5
         weight_decay: 0.0
         clip: 100.0
+

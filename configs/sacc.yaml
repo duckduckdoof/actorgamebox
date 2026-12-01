@@ -13,6 +13,7 @@ env: &game_env
   sacchade_penalty: 0.0
   multi_patch: null
   coord_conv: false
+  show_frame_info: false
 
 wm:
   y_dim: 512

@@ -101,12 +101,12 @@ def eye_env(
 
         # Eye env args
         patch_size:         int | tuple[int, int]           = 64,
-        patch_pos:          tuple[int, int] | np.ndarray    = (0,0),
         mov_scale:          float                           = 1.0,
         max_sacchades:      int                             = 10,
         sacchade_penalty:   float                           = -0.1,
         multi_patch:        list | None                     = None,
         coord_conv:         bool                            = True,
+        show_frame_info:    bool                            = False,
 
         # Make the game or set it up for later
         make: bool = True
@@ -131,11 +131,11 @@ def eye_env(
         partial(
             EyePatchWrapper,
             patch_size=patch_size,
-            patch_pos=patch_pos,
             mov_scale=mov_scale,
             max_sacchades=max_sacchades,
             sacchade_penalty=sacchade_penalty,
-            multi_patch=multi_patch
+            multi_patch=multi_patch,
+            show_frame_info=show_frame_info
         ),
         CoordEyePatchWrapper if coord_conv else None,
         partial(
@@ -231,10 +231,10 @@ class EyePatchWrapper(gym.Wrapper):
             env:                gym.Env,
             multi_patch:        list[float] | None              = None,
             patch_size:         int | tuple[int, int]           = 30,
-            patch_pos:          tuple[int, int] | np.ndarray    = (0,0),
             mov_scale:          float                           = 1.0,
             max_sacchades:      int                             = 10,
             sacchade_penalty:   float                           = -0.1,
+            show_frame_info:    bool                            = False
         ):
         super().__init__(env)
         self.game_env = env
@@ -256,35 +256,26 @@ class EyePatchWrapper(gym.Wrapper):
             self.multi_patch = None
         self.observation_space = gym.spaces.Box(0, 255, self.obs_shape, dtype=np.uint8)
 
-        if isinstance(patch_pos, tuple):
-            patch_pos = np.array(patch_pos)
-        if np.issubdtype(patch_pos.dtype, np.integer):
-            patch_pos = patch_pos.astype(int)
-
-        # Sanity check initial position
-        self.patch_pos = patch_pos
-
         # Eye movement map from discrete space.
         self.eye_action_to_displacement = {
-            0: np.array([0., 0.]),    # NOOP
-            1: np.array([1., 0.]),    # DOWN
-            2: np.array([-1., 0.]),   # UP
-            3: np.array([0., 1.]),    # RIGHT
-            4: np.array([0., -1.]),   # LEFT
-            5: np.array([1., 1.]),    # DOWN_RIGHT
-            6: np.array([-1., 1.]),   # UP_RIGHT
-            7: np.array([-1., -1.]),  # UP_LEFT
-            8: np.array([1., -1.]),   # DOWN_LEFT
+            0: np.array([0., 0.]) * mov_scale,    # NOOP
+            1: np.array([1., 0.]) * mov_scale,    # DOWN
+            2: np.array([-1., 0.]) * mov_scale,   # UP
+            3: np.array([0., 1.]) * mov_scale,    # RIGHT
+            4: np.array([0., -1.]) * mov_scale,   # LEFT
+            5: np.array([1., 1.]) * mov_scale,    # DOWN_RIGHT
+            6: np.array([-1., 1.]) * mov_scale,   # UP_RIGHT
+            7: np.array([-1., -1.]) * mov_scale,  # UP_LEFT
+            8: np.array([1., -1.]) * mov_scale,   # DOWN_LEFT
         }
+
+        self.show_frame_info = show_frame_info
 
         # Organize action spaces for eye + game
         self.game_action_space = env.action_space
         self.eye_action_space = gym.spaces.Discrete(len(self.eye_action_to_displacement))
         total_actions = self.game_action_space.n + self.eye_action_space.n
         self.action_space = gym.spaces.Discrete(total_actions)
-
-        # Sacchade movement scale
-        self.mov_scale = mov_scale
 
         # Reset iterations
         self.eye_itrs, self.game_itrs = 0, 0
@@ -309,7 +300,10 @@ class EyePatchWrapper(gym.Wrapper):
     def _rand_patch_pos(self):
         """ Returns a random position within the frame (accounting for patch size) """
         h, w = self._get_bounds()
-        return self.np_random.integers((0, 0), (h, w))
+        return self.np_random.integers(
+            (self.patch_size[1], self.patch_size[0]), 
+            (int(h - self.patch_size[1]), int(w - self.patch_size[0]))
+        )
 
     def _get_patch(self):
         return self._get_multi_patch() if self.multi_patch else self._get_single_patch()
@@ -355,7 +349,7 @@ class EyePatchWrapper(gym.Wrapper):
         for scale in self.multi_patch:
             y2, x2, h2, w2 = get_larger_patch(y, x, h, w, scale) 
             p2 = fill_larger_patch(y2, x2, h2, w2)
-            p2 = cv2.resize(p2, (h, w), interpolation=cv2.INTER_AREA)
+            p2 = cv2.resize(p2, (w, h), interpolation=cv2.INTER_AREA)
             if p2.ndim == 2:
                 p2 = np.expand_dims(p2, axis=-1)
             multi_patches.append(p2)
@@ -365,7 +359,7 @@ class EyePatchWrapper(gym.Wrapper):
 
     def _update_patch_pos(self, disp: np.ndarray):
         """ Given vector displacement of patch position, update location """
-        updated_pos = self.patch_pos + self.mov_scale * disp
+        updated_pos = self.patch_pos + disp
         if self._in_bounds(updated_pos):
             self.patch_pos = updated_pos.astype(int)
 
@@ -385,11 +379,14 @@ class EyePatchWrapper(gym.Wrapper):
         # Reset the game environment + eye postition on frame.
         self.frame, _ = self.game_env.reset(seed=seed, options=options)
 
+        # Get initial patch position
+        self.patch_pos = self._rand_patch_pos()
+
         if not self._in_bounds(self.patch_pos):
             raise ValueError(f"Initial position {self.patch_pos} must be within bounds: {self._get_bounds()}")
 
         p = self._get_patch()
-        info = self._get_info()
+        info = self._get_info() if self.show_frame_info else None
         return p, info
 
     def _eye_act(self, action):
@@ -421,7 +418,7 @@ class EyePatchWrapper(gym.Wrapper):
         action = action if action < eas else action - eas
         
         obs, rew, term, trunc = act(action)
-        info = self._get_info()
+        info = self._get_info() if self.show_frame_info else None
 
         return obs, rew, term, trunc, info
 

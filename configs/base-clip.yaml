@@ -3,16 +3,12 @@ action_stack: 4
 env: &game_env
   full_action_space: false
   max_frames: 20000
-  episodic_life: true
-  grayscale: true
+  noop_max: 30
+  resolution: 64
+  grayscale: false
   frame_skip: 4
   frame_stack: 4
-  patch_size: 64
-  mov_scale: 20.0
-  max_sacchades: 6
-  sacchade_penalty: 0.0
-  multi_patch: [2.0]
-  coord_conv: false
+  episodic_life: true
 
 wm:
   y_dim: 512
@@ -119,7 +115,9 @@ trainer:
   wm_trainer:
     batch_size: 1024
 
-    augmentation: null
+    augmentation:
+      - { type: random_shift, shift: 3 }
+      - { type: random_intensity, scale: 0.05 }
 
     repr_optim:
       type: adamw
@@ -139,7 +137,7 @@ trainer:
       betas: [ 0.9, 0.999 ]
       eps: 1e-8
       weight_decay: 0.001
-      clip: 500.0
+      clip: 5.0
 
     debug:
       dream_horizon: 30
@@ -170,7 +168,6 @@ trainer:
     eval_env:
       <<: *game_env
       episodic_life: false
-
     eval_num_parallel: 20
     eval_temperature: 0.5
     eval_epsilon: 0.0
