@@ -22,6 +22,7 @@ import cv2
 import gymnasium as gym
 import numpy as np
 
+from configs.constants import LUMA_VALS
 from configs.globals import ROM
 
 # Register ALE before using the Atari ROMs
@@ -103,7 +104,6 @@ def eye_env(
         patch_size:         int | tuple[int, int]           = 64,
         mov_scale:          float                           = 1.0,
         max_sacchades:      int                             = 10,
-        sacchade_penalty:   float                           = -0.1,
         multi_patch:        list | None                     = None,
         coord_conv:         bool                            = True,
         show_frame_info:    bool                            = False,
@@ -133,7 +133,6 @@ def eye_env(
             patch_size=patch_size,
             mov_scale=mov_scale,
             max_sacchades=max_sacchades,
-            sacchade_penalty=sacchade_penalty,
             multi_patch=multi_patch,
             show_frame_info=show_frame_info
         ),
@@ -213,6 +212,13 @@ def atari_env(
         return env_id, wrappers, kwargs
 
 
+def rgb_to_gray_1ch(frames: np.ndarray) -> np.ndarray:
+    """Converts an RGB uint8 array to 1-channel grayscale."""
+    weights = np.array(LUMA_VALS)
+    gray = np.sum(frames * weights, axis=-1, keepdims=True)
+    return gray.astype(frames.dtype)
+
+
 # CLASSES
 class EyePatchWrapper(gym.Wrapper):
     """ 
@@ -233,7 +239,6 @@ class EyePatchWrapper(gym.Wrapper):
             patch_size:         int | tuple[int, int]           = 30,
             mov_scale:          float                           = 1.0,
             max_sacchades:      int                             = 10,
-            sacchade_penalty:   float                           = -0.1,
             show_frame_info:    bool                            = False
         ):
         super().__init__(env)
@@ -249,7 +254,10 @@ class EyePatchWrapper(gym.Wrapper):
 
         # The last dim of frame is color channels (RGB)
         if multi_patch and isinstance(multi_patch, list):
-            self.obs_shape = (*self.patch_size, self.game_env.observation_space.shape[-1] * (len(multi_patch)+1))
+            # Multi-patches must be bigger, and thus have higher coefficients for magnification.
+            # They are also captured in grayscale.
+            num_large_frames = sum([p > 1.0 for p in multi_patch])
+            self.obs_shape = (*self.patch_size, self.game_env.observation_space.shape[-1] + num_large_frames)
             self.multi_patch = multi_patch
         else:
             self.obs_shape = (*self.patch_size, self.game_env.observation_space.shape[-1])
@@ -258,16 +266,15 @@ class EyePatchWrapper(gym.Wrapper):
 
         # Eye movement map from discrete space.
         self.eye_action_to_displacement = {
-            # NOOP may incentivize the agent to not move. We will remove this for now.
-            # 0: np.array([0., 0.]) * mov_scale,    # NOOP
-            0: np.array([1., 0.]) * mov_scale,    # DOWN
-            1: np.array([-1., 0.]) * mov_scale,   # UP
-            2: np.array([0., 1.]) * mov_scale,    # RIGHT
-            3: np.array([0., -1.]) * mov_scale,   # LEFT
-            4: np.array([1., 1.]) * mov_scale,    # DOWN_RIGHT
-            5: np.array([-1., 1.]) * mov_scale,   # UP_RIGHT
-            6: np.array([-1., -1.]) * mov_scale,  # UP_LEFT
-            7: np.array([1., -1.]) * mov_scale,   # DOWN_LEFT
+            0: np.array([0., 0.]) * mov_scale,    # NOOP
+            1: np.array([1., 0.]) * mov_scale,    # DOWN
+            2: np.array([-1., 0.]) * mov_scale,   # UP
+            3: np.array([0., 1.]) * mov_scale,    # RIGHT
+            4: np.array([0., -1.]) * mov_scale,   # LEFT
+            5: np.array([1., 1.]) * mov_scale,    # DOWN_RIGHT
+            6: np.array([-1., 1.]) * mov_scale,   # UP_RIGHT
+            7: np.array([-1., -1.]) * mov_scale,  # UP_LEFT
+            8: np.array([1., -1.]) * mov_scale,   # DOWN_LEFT
         }
 
         self.show_frame_info = show_frame_info
@@ -275,15 +282,16 @@ class EyePatchWrapper(gym.Wrapper):
         # Organize action spaces for eye + game
         self.game_action_space = env.action_space
         self.eye_action_space = gym.spaces.Discrete(len(self.eye_action_to_displacement))
-        total_actions = self.game_action_space.n + self.eye_action_space.n
-        self.action_space = gym.spaces.Discrete(total_actions)
+        self.action_space = gym.spaces.MultiDiscreteDiscrete([
+            self.game_action_space.n,
+            self.eye_action_space.n
+        ])
 
         # Reset iterations
         self.eye_itrs, self.total_eye_itrs, self.game_itrs = 0, 0, 0
 
         # Sacchade tracking + penalty
         self.max_sacchades = max_sacchades
-        self.sacchade_penalty = sacchade_penalty
 
     def _get_bounds(self):
         return self.frame.shape[0] - self.patch_size[0], self.frame.shape[1] - self.patch_size[1]
@@ -334,7 +342,7 @@ class EyePatchWrapper(gym.Wrapper):
             return y2, x2, h2, w2
 
         # Fill new patch with original frame, or 0 if out of bounds.
-        def fill_larger_patch(y, x, h, w):
+        def fill_patch_from_frame(y, x, h, w):
             fh, fw, c = self.frame.shape
             p2 = np.zeros((h, w, c), dtype=np.uint8)
 
@@ -358,7 +366,9 @@ class EyePatchWrapper(gym.Wrapper):
         multi_patches = [p1]
         for scale in self.multi_patch:
             y2, x2, h2, w2 = get_larger_patch(y, x, h, w, scale) 
-            p2 = fill_larger_patch(y2, x2, h2, w2)
+            p2 = fill_patch_from_frame(y2, x2, h2, w2)
+            if scale > 1.0:
+                p2 = rgb_to_gray_1ch(p2)
             p2 = cv2.resize(p2, (w, h), interpolation=cv2.INTER_AREA)
             if p2.ndim == 2:
                 p2 = np.expand_dims(p2, axis=-1)
@@ -411,7 +421,7 @@ class EyePatchWrapper(gym.Wrapper):
         di = self.eye_action_to_displacement[action]
         self._update_patch_pos(di)
         obs = self._get_patch()
-        penalty = self.sacchade_penalty
+        penalty = 0.0
         return obs, penalty, False, False
 
     def _game_act(self, action):
@@ -423,6 +433,7 @@ class EyePatchWrapper(gym.Wrapper):
         return obs, rew, term, trunc
 
     def step(self, action):
+        # TODO: we might have to have the action be both (game, eye) actions.
         # Filter which environment we are affecting (eye vs. game)
         eas = self.eye_action_space.n
         act = self._eye_act if action < eas else self._game_act
