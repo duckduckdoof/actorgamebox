@@ -258,15 +258,16 @@ class EyePatchWrapper(gym.Wrapper):
 
         # Eye movement map from discrete space.
         self.eye_action_to_displacement = {
-            0: np.array([0., 0.]) * mov_scale,    # NOOP
-            1: np.array([1., 0.]) * mov_scale,    # DOWN
-            2: np.array([-1., 0.]) * mov_scale,   # UP
-            3: np.array([0., 1.]) * mov_scale,    # RIGHT
-            4: np.array([0., -1.]) * mov_scale,   # LEFT
-            5: np.array([1., 1.]) * mov_scale,    # DOWN_RIGHT
-            6: np.array([-1., 1.]) * mov_scale,   # UP_RIGHT
-            7: np.array([-1., -1.]) * mov_scale,  # UP_LEFT
-            8: np.array([1., -1.]) * mov_scale,   # DOWN_LEFT
+            # NOOP may incentivize the agent to not move. We will remove this for now.
+            # 0: np.array([0., 0.]) * mov_scale,    # NOOP
+            0: np.array([1., 0.]) * mov_scale,    # DOWN
+            1: np.array([-1., 0.]) * mov_scale,   # UP
+            2: np.array([0., 1.]) * mov_scale,    # RIGHT
+            3: np.array([0., -1.]) * mov_scale,   # LEFT
+            4: np.array([1., 1.]) * mov_scale,    # DOWN_RIGHT
+            5: np.array([-1., 1.]) * mov_scale,   # UP_RIGHT
+            6: np.array([-1., -1.]) * mov_scale,  # UP_LEFT
+            7: np.array([1., -1.]) * mov_scale,   # DOWN_LEFT
         }
 
         self.show_frame_info = show_frame_info

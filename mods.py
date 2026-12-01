@@ -11,6 +11,7 @@ Kick-off file for SGF-like training/eval of agent.
 # IMPORTS
 from argparse import ArgumentParser
 from pathlib import Path
+from types import SimpleNamespace
 
 import torch
 from ruamel import yaml
@@ -42,6 +43,7 @@ def main(game=ROM.Pong_NoFrameskip):
     parser.add_argument("--amp", default=False, action='store_true', help="Use automatic mixed precision training")
     parser.add_argument("--compile", default=False, action='store_true', help="Whether to use torch.compile")
     parser.add_argument("--save", default=False, action='store_true', help="Save the model after training.")
+    parser.add_argument("--debug", default=False, action='store_true', help="Debug the model without sending to wandb")
     args = parser.parse_args()
 
     # Load from config file
@@ -59,18 +61,22 @@ def main(game=ROM.Pong_NoFrameskip):
         'amp': args.amp,
         'compile': args.compile,
         'save': args.save,
+        'debug': args.debug
     }
 
     # W&B setup
-    wandb.init(
-        project=args.project, 
-        name=args.name,
-        group=args.group,
-        mode=args.mode, 
-        notes=args.notes, 
-        config=config
-    )
-    config = wandb.config
+    if not config['debug']:
+        wandb.init(
+            project=args.project, 
+            name=args.name,
+            group=args.group,
+            mode=args.mode, 
+            notes=args.notes, 
+            config=config
+        )
+        config = wandb.config
+    else:
+        config = SimpleNamespace(**config)
 
     # Device, autocast, compile
     device = torch.device(args.device)
@@ -132,14 +138,14 @@ def main(game=ROM.Pong_NoFrameskip):
     while not trainer.is_finished():
         metrics = trainer.train()
 
-        if len(metrics) > 0:
+        if len(metrics) > 0 and not config.debug:
             wandb.log(metrics, step=trainer.it)
 
         if trainer.it == 0:
             print("Training...\n")
 
     # Save models if we indicated so
-    if config.save:
+    if config.save and not config.debug:
         torch.save(wm.state_dict(), Path(wandb.run.dir) / 'wm.pt')
         torch.save(g_agent.state_dict(), Path(wandb.run.dir) / 'agent.pt')
         wandb.save('wm.pt')
