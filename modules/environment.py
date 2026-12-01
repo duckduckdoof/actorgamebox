@@ -287,10 +287,11 @@ class EyePatchWrapper(gym.Wrapper):
     def _get_bounds(self):
         return self.frame.shape[0] - self.patch_size[0], self.frame.shape[1] - self.patch_size[1]
 
-    def _in_bounds(self, pos: np.ndarray):
-        br = np.array(self._get_bounds())
-        tl = np.array([0,0])
-        return np.all((pos >= tl) & (pos < br))
+    def _in_bounds(self, y: int, x: int):
+        # Optimized for better performance than using np array copies
+        max_y = self.frame.shape[0] - self.patch_size[0]
+        max_x = self.frame.shape[1] - self.patch_size[1]
+        return 0 <= y < max_y and 0 <= x < max_x
 
     def _in_frame(self, pos: np.ndarray):
         br = np.array([self.frame.shape[0], self.frame.shape[1]])
@@ -333,12 +334,23 @@ class EyePatchWrapper(gym.Wrapper):
 
         # Fill new patch with original frame, or 0 if out of bounds.
         def fill_larger_patch(y, x, h, w):
-            coords = np.mgrid[y:y+h, x:x+w].reshape(2, -1).T
-            coords = coords.reshape(h, w, 2)
-            p2 = np.zeros((h, w, self.frame.shape[-1]), np.uint8)
-            for j, i in np.ndindex(coords.shape[:2]):
-                if self._in_frame(coords[j, i]):
-                    p2[j, i] = self.frame[tuple(coords[j, i])]
+            fh, fw, c = self.frame.shape
+            p2 = np.zeros((h, w, c), dtype=np.uint8)
+
+            src_y0 = max(0, y)
+            src_x0 = max(0, x)
+            src_y1 = min(fh, y + h)
+            src_x1 = min(fw, x + w)
+
+            if src_y1 <= src_y0 or src_x1 <= src_x0:
+                return p2
+
+            dst_y0 = src_y0 - y
+            dst_x0 = src_x0 - x
+            dst_y1 = dst_y0 + (src_y1 - src_y0)
+            dst_x1 = dst_x0 + (src_x1 - src_x0)
+
+            p2[dst_y0:dst_y1, dst_x0:dst_x1] = self.frame[src_y0:src_y1, src_x0:src_x1]
             return p2
 
         # Get patches from the first, then resize to original patch size.
@@ -357,7 +369,7 @@ class EyePatchWrapper(gym.Wrapper):
     def _update_patch_pos(self, disp: np.ndarray):
         """ Given vector displacement of patch position, update location """
         updated_pos = self.patch_pos + disp
-        if self._in_bounds(updated_pos):
+        if self._in_bounds(updated_pos[1], updated_pos[0]):
             self.patch_pos = updated_pos.astype(int)
 
     def _get_info(self):
@@ -379,7 +391,7 @@ class EyePatchWrapper(gym.Wrapper):
         # Get initial patch position
         self.patch_pos = self._rand_patch_pos()
 
-        if not self._in_bounds(self.patch_pos):
+        if not self._in_bounds(self.patch_pos[1], self.patch_pos[0]):
             raise ValueError(f"Initial position {self.patch_pos} must be within bounds: {self._get_bounds()}")
 
         p = self._get_patch()
