@@ -278,7 +278,7 @@ class EyePatchWrapper(gym.Wrapper):
         self.action_space = gym.spaces.Discrete(total_actions)
 
         # Reset iterations
-        self.eye_itrs, self.game_itrs = 0, 0
+        self.eye_itrs, self.total_eye_itrs, self.game_itrs = 0, 0, 0
 
         # Sacchade tracking + penalty
         self.max_sacchades = max_sacchades
@@ -377,7 +377,7 @@ class EyePatchWrapper(gym.Wrapper):
             'patch_pos': self.patch_pos,
             'frame': self.frame,
             'bounds': self._get_bounds(),
-            'eye_itrs': self.eye_itrs,
+            'eye_itrs': self.total_eye_itrs,
             'game_itrs': self.game_itrs
         }
 
@@ -404,6 +404,7 @@ class EyePatchWrapper(gym.Wrapper):
         if self.eye_itrs >= self.max_sacchades:
             # print("We've looked around too much and spent too much time. Penalize.")
             # If we've maxed sacchades, then choose a NOOP game action to advance the game.
+            self.total_eye_itrs += self.eye_itrs
             return self._game_act(0)
 
         di = self.eye_action_to_displacement[action]
@@ -499,6 +500,7 @@ class EpisodicLifeWrapper(gym.Wrapper):
         return o, info
 
     def step(self, action):
+        print(action)
         next_o, next_r, next_term, next_trunc, info = self.env.step(action)
         self.game_over = next_term or next_trunc or self.game_over
         lives = self._ale_lives()
