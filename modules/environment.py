@@ -395,7 +395,7 @@ class EyePatchWrapper(gym.Wrapper):
             raise ValueError(f"Initial position {self.patch_pos} must be within bounds: {self._get_bounds()}")
 
         p = self._get_patch()
-        info = self._get_info() if self.show_frame_info else None
+        info = self._get_info() if self.show_frame_info else {}
         return p, info
 
     def _eye_act(self, action):
@@ -428,7 +428,7 @@ class EyePatchWrapper(gym.Wrapper):
         action = action if action < eas else action - eas
         
         obs, rew, term, trunc = act(action)
-        info = self._get_info() if self.show_frame_info else None
+        info = self._get_info() if self.show_frame_info else {}
 
         return obs, rew, term, trunc, info
 
