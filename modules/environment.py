@@ -369,7 +369,7 @@ class EyePatchWrapper(gym.Wrapper):
     def _update_patch_pos(self, disp: np.ndarray):
         """ Given vector displacement of patch position, update location """
         updated_pos = self.patch_pos + disp
-        if self._in_bounds(updated_pos[1], updated_pos[0]):
+        if self._in_bounds(updated_pos[0], updated_pos[1]):
             self.patch_pos = updated_pos.astype(int)
 
     def _get_info(self):
@@ -391,7 +391,7 @@ class EyePatchWrapper(gym.Wrapper):
         # Get initial patch position
         self.patch_pos = self._rand_patch_pos()
 
-        if not self._in_bounds(self.patch_pos[1], self.patch_pos[0]):
+        if not self._in_bounds(self.patch_pos[0], self.patch_pos[1]):
             raise ValueError(f"Initial position {self.patch_pos} must be within bounds: {self._get_bounds()}")
 
         p = self._get_patch()
@@ -500,7 +500,6 @@ class EpisodicLifeWrapper(gym.Wrapper):
         return o, info
 
     def step(self, action):
-        print(action)
         next_o, next_r, next_term, next_trunc, info = self.env.step(action)
         self.game_over = next_term or next_trunc or self.game_over
         lives = self._ale_lives()
