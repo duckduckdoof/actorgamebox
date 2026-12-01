@@ -103,7 +103,6 @@ def eye_env(
         # Eye env args
         patch_size:         int | tuple[int, int]           = 64,
         mov_scale:          float                           = 1.0,
-        max_sacchades:      int                             = 10,
         multi_patch:        list | None                     = None,
         coord_conv:         bool                            = True,
         show_frame_info:    bool                            = False,
@@ -132,7 +131,6 @@ def eye_env(
             EyePatchWrapper,
             patch_size=patch_size,
             mov_scale=mov_scale,
-            max_sacchades=max_sacchades,
             multi_patch=multi_patch,
             show_frame_info=show_frame_info
         ),
@@ -238,7 +236,6 @@ class EyePatchWrapper(gym.Wrapper):
             multi_patch:        list[float] | None              = None,
             patch_size:         int | tuple[int, int]           = 30,
             mov_scale:          float                           = 1.0,
-            max_sacchades:      int                             = 10,
             show_frame_info:    bool                            = False
         ):
         super().__init__(env)
@@ -286,12 +283,6 @@ class EyePatchWrapper(gym.Wrapper):
             self.game_action_space.n,
             self.eye_action_space.n
         ])
-
-        # Reset iterations
-        self.eye_itrs, self.total_eye_itrs, self.game_itrs = 0, 0, 0
-
-        # Sacchade tracking + penalty
-        self.max_sacchades = max_sacchades
 
     def _get_bounds(self):
         return self.frame.shape[0] - self.patch_size[0], self.frame.shape[1] - self.patch_size[1]
@@ -387,15 +378,11 @@ class EyePatchWrapper(gym.Wrapper):
         return {
             'patch_pos': self.patch_pos,
             'frame': self.frame,
-            'bounds': self._get_bounds(),
-            'eye_itrs': self.total_eye_itrs,
-            'game_itrs': self.game_itrs
+            'bounds': self._get_bounds()
         }
 
     def reset(self, seed: int | None = None, options = None):
         """ Starts a new episode. """
-        self.eye_itrs, self.game_itrs = 0, 0
-
         # Reset the game environment + eye postition on frame.
         self.frame, _ = self.game_env.reset(seed=seed, options=options)
 
@@ -411,38 +398,29 @@ class EyePatchWrapper(gym.Wrapper):
 
     def _eye_act(self, action):
         """ Eye sacchade movement. """
-        self.eye_itrs += 1
-        if self.eye_itrs >= self.max_sacchades:
-            # print("We've looked around too much and spent too much time. Penalize.")
-            # If we've maxed sacchades, then choose a NOOP game action to advance the game.
-            self.total_eye_itrs += self.eye_itrs
-            return self._game_act(0)
-
         di = self.eye_action_to_displacement[action]
         self._update_patch_pos(di)
         obs = self._get_patch()
-        penalty = 0.0
-        return obs, penalty, False, False
+        return obs
 
     def _game_act(self, action):
         """ Game actions. """
-        self.eye_itrs = 0
-        self.game_itrs += 1
         self.frame, rew, term, trunc, _ = self.game_env.step(action)
-        obs = self._get_patch()
-        return obs, rew, term, trunc
+        return rew, term, trunc
 
     def step(self, action):
-        # TODO: we might have to have the action be both (game, eye) actions.
-        # Filter which environment we are affecting (eye vs. game)
-        eas = self.eye_action_space.n
-        act = self._eye_act if action < eas else self._game_act
-        action = action if action < eas else action - eas
+        game_action, eye_action = int(action[0]), int(action[1])
         
-        obs, rew, term, trunc = act(action)
+        # Get reward from selected action (+termination)
+        rew, term, trunc = self._game_act(game_action)
+
+        # Using the updated frame after the game action, update the eye action and return the patch
+        eye_patch = self._eye_act(eye_action)
+
+        # Optionally return info on the game.
         info = self._get_info() if self.show_frame_info else {}
 
-        return obs, rew, term, trunc, info
+        return eye_patch, rew, term, trunc, info
 
 class CoordEyePatchWrapper(gym.Wrapper):
     """

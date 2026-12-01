@@ -9,7 +9,6 @@ env: &game_env
   frame_stack: 4
   patch_size: 64
   mov_scale: 20.0
-  max_sacchades: 6
   multi_patch: [2.0]
   coord_conv: false
   show_frame_info: false
