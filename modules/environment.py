@@ -300,10 +300,7 @@ class EyePatchWrapper(gym.Wrapper):
     def _rand_patch_pos(self):
         """ Returns a random position within the frame (accounting for patch size) """
         h, w = self._get_bounds()
-        return self.np_random.integers(
-            (self.patch_size[1], self.patch_size[0]), 
-            (int(h - self.patch_size[1]), int(w - self.patch_size[0]))
-        )
+        return self.np_random.integers((0, 0), (h, w))
 
     def _get_patch(self):
         return self._get_multi_patch() if self.multi_patch else self._get_single_patch()
