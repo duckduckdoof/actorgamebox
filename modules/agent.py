@@ -469,14 +469,14 @@ class ModAgent(nn.Module):
         )
 
         next_state, stacked_a, stacked_e = self._advance_state(state, cont_mask, a, e)
-        return a, stacked_a, stacked_e, next_state
+        return a, stacked_a, e, stacked_e, next_state
 
     def act(self, state, cont_mask, x, temperature=1):
         # Action decided by the actor-critic policy
         a, e = self.policy(x, temperature=temperature)
 
         next_state, stacked_a, stacked_e, = self._advance_state(state, cont_mask, a, e)
-        return a, stacked_a, stacked_e, next_state
+        return a, stacked_a, e, stacked_e, next_state
 
 class ModAgentTrainer:
 

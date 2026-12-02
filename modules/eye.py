@@ -11,10 +11,11 @@ NN Design of the eye saccade module.
 
 # IMPORTS
 import math
+
 import torch
 from torch import nn
-from torch.nn import functional as F
 from torch.distributions import Normal
+from torch.nn import functional as F
 
 from modules import nets
 

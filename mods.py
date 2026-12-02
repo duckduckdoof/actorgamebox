@@ -22,8 +22,8 @@ from modules import environment as e
 from modules import utils
 from modules.actor_critic import ModActorCriticPolicy
 from modules.agent import ModAgent
-from modules.trainer import Trainer
-from modules.wm import WorldModel
+from modules.trainer import ModTrainer
+from modules.wm import ModWorldModel
 
 
 # MAIN
@@ -112,7 +112,7 @@ def main(game=ROM.Pong_NoFrameskip):
         env.eye_action_space, 
         config.action_stack
     )
-    wm = WorldModel(
+    wm = ModWorldModel(
         env.observation_space, 
         agent.stack_act_space, 
         **config.wm, 
@@ -121,7 +121,7 @@ def main(game=ROM.Pong_NoFrameskip):
     )
 
     # Trainer
-    trainer = Trainer(
+    trainer = ModTrainer(
         env, 
         env_selection,
         config.game,
