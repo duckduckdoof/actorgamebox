@@ -10,13 +10,15 @@ GAME="${3:-Pong}"
 
 CONFIG="${4:-base}"
 
-SEED="${5:-27}"
+SEED="${5:-1}"
+
+VERSION="${6:-v4}"
 
 # Run in the foreground
 python ${SCRIPT}.py \
 	--device cuda:${CUDA} \
 	--game ${GAME}NoFrameskip-v4 \
-	--project sgf-mod-v3 \
+	--project sgf-mod-${VERSION} \
 	--config configs/${CONFIG}.yaml \
 	--amp \
 	--compile \
