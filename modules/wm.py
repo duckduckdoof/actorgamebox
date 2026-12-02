@@ -498,8 +498,6 @@ class ModWorldModel(nn.Module):
 
         # Similarity between predicted z and actual z
         inp = torch.cat([z, flat_a, flat_e], -1)
-        print(f"flat a: {flat_a.shape}")
-        print(f"flat e: {flat_e.shape}")
         pred_z = self.predictor(inp)
         sim_loss = self.predictor.loss(pred_z, next_z)
 
@@ -615,7 +613,7 @@ class ModWorldModelTrainer:
                     y = wm.encoder(o)
                     next_y = wm.encoder(next_o)
 
-            trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, next_y)
+            trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
 
         # Optimize WM
         self.repr_optim.step(repr_loss, self.batch_size, it)

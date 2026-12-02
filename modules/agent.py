@@ -535,10 +535,11 @@ class ModAgentTrainer:
                 remaining_y = wm.encode(remaining_o)
                 start_y = torch.cat([start_y, remaining_y], 0)
 
-            ys, as_, _, next_ys, next_rs, next_terms = wm.imagine(agent, self.horizon, start_y)
+            ys, as_, _, es_, _, next_ys, next_rs, next_terms = wm.imagine(agent, self.horizon, start_y)
 
             ys = torch.stack(ys, 0)
             as_ = torch.stack(as_, 0)
+            es_ = torch.stack(es_, 0)
             next_terms = torch.stack(next_terms, 0)
             next_rs = torch.stack(next_rs, 0)
 

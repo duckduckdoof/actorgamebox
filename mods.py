@@ -98,7 +98,7 @@ def main(game=ROM.Pong_NoFrameskip):
     game_action_space = env.get_wrapper_attr("game_action_space")
     eye_action_space = env.get_wrapper_attr("eye_action_space")
     print(f"Game Action Space: {game_action_space}")
-    print(f"Eye Action Space: {eye_action_space}")
+    print(f"Eye Action Space: {eye_action_space}\n")
 
     a_dim = game_action_space.n
     e_dim = eye_action_space.n
@@ -143,9 +143,9 @@ def main(game=ROM.Pong_NoFrameskip):
         compile_=compile_
     )
 
-    print(f"Starting... (seed: {seed})\n")
+    print(f"\nStarting... (seed: {seed})\n")
     print(f"World Model # params: {utils.num_params(wm)}")
-    print(f"Game Agent  # params: {utils.num_params(agent)}")
+    print(f"Game Agent  # params: {utils.num_params(agent)}\n")
 
     # Train agent and WM
     while not trainer.is_finished():

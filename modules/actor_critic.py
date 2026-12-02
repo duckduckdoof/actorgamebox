@@ -425,6 +425,13 @@ class ModActorCriticTrainer:
         return metrics
 
     def train(self, it, xs, final_x, as_, next_rs, next_terms):
+        print(f"xs: {xs.shape}")
+        print(f"final_x: {final_x.shape}")
+        print(f"as_: {as_.shape}")
+        print(f"next_rs: {next_rs.shape}")
+        print(f"next_terms: {next_terms.shape}")
+
+        print(f"as_: {as_[0]}")
         policy = self.policy
         return_norm = self.return_norm
         critic = policy.critic
