@@ -321,7 +321,6 @@ class ModActor(nn.Module):
 
     def reinforce_loss(self, stats, a, e, adv, mask):
         assert self.training
-        print("reinforce loss")
         g_log_probs, _, e_log_probs, _ = stats
 
         g_dtype = g_log_probs.dtype

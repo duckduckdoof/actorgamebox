@@ -182,7 +182,8 @@ class AgentTrainer:
                 else:
                     a, _, state = agent.act(state, cont_mask, y, temperature=self.eval_temp)
                 a_cpu = a.cpu().numpy()
-                return a_cpu, None, state
+                # This is to keep compatibility with the eye saccade policy stats
+                return a_cpu, state
 
         stats = self.eval_collector.collect_episode_stats(seed, num_eps, policy)
 
@@ -502,7 +503,7 @@ class ModAgentTrainer:
 
         if eval_mode in ('all', 'final'):
             eval_env_id, eval_env_wrappers, eval_env_kwargs = env_select(game, make=False, **eval_env)
-            self.eval_collector = utils.EpisodeCollector(eval_env_id, eval_env_wrappers, eval_env_kwargs, eval_num_parallel)
+            self.eval_collector = utils.ModEpisodeCollector(eval_env_id, eval_env_wrappers, eval_env_kwargs, eval_num_parallel)
 
         self.policy_trainer = agent.policy.create_trainer(
             policy_trainer,
@@ -577,9 +578,9 @@ class ModAgentTrainer:
                 y = wm.encode(o)
                 cont_mask = utils.get_mask(torch.ones(n, dtype=torch.bool, device=device))
                 if rng.random() < self.eval_eps:
-                    a, e, _, state = agent.act_random(state, cont_mask, rng)
+                    a, _, e, _, state = agent.act_random(state, cont_mask, rng)
                 else:
-                    a, e, _, state = agent.act(state, cont_mask, y, temperature=self.eval_temp)
+                    a, _, e, _, state = agent.act(state, cont_mask, y, temperature=self.eval_temp)
                 a_cpu = a.cpu().numpy()
                 e_cpu = e.cpu().numpy()
                 return a_cpu, e_cpu, state

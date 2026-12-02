@@ -575,8 +575,7 @@ class EpisodeCollector:
             agg = reset_fn(cont, o)
             state = None
             while np.any(cont):
-                # TODO: we might need to count the eye saccade as a stat.
-                cont_a, _, state = policy_fn(o[cont], state, just_done)
+                cont_a, state = policy_fn(o[cont], state, just_done)
 
                 # We assume '0' is noop for actions
                 a.fill(0)
@@ -584,6 +583,81 @@ class EpisodeCollector:
                 next_o, next_r, next_term, next_trunc, _ = vector_env.step(a)
                 next_done = next_term | next_trunc
                 agg = step_fn(agg, cont, o, a, next_o, next_r, next_term, next_trunc)
+                just_done = next_done[cont]
+                cont = cont & ~next_done
+                o = next_o
+            num_done += num_parallel
+            aggs.append(agg)
+
+        return aggregate_fn(aggs)
+
+    def collect_episode_stats(self, seed, num_episodes, policy_fn):
+        def reset(cont, o):
+            n = cont.shape[0]
+            return {
+                'episode_reward': np.zeros(n, dtype=np.float64),
+                'episode_length': np.zeros(n, dtype=np.int64)
+            }
+
+        def step(agg, cont, o, a, next_o, next_r, next_term, next_trunc):
+            agg['episode_reward'][cont] += next_r[cont]
+            agg['episode_length'][cont] += 1
+            return agg
+
+        def aggregate(aggs):
+            return {
+                'episode_reward': np.concatenate([agg['episode_reward'] for agg in aggs]),
+                'episode_length': np.concatenate([agg['episode_length'] for agg in aggs]),
+            }
+
+        return self.collect(seed, num_episodes, policy_fn, reset, step, aggregate)
+
+class ModEpisodeCollector:
+    """ Collection of episodes in a parallel setup, modified for saccade envs. """
+
+    def __init__(self, env_id, wrappers, kwargs, num_parallel):
+        self.vector_env = gym.make_vec(
+            env_id,
+            num_envs=num_parallel,
+            vectorization_mode='async',
+            wrappers=wrappers,
+            **kwargs
+        )
+
+    def close(self):
+        self.vector_env.close()
+
+    def collect(self, seed, num_episodes, policy_fn, reset_fn, step_fn, aggregate_fn):
+        vector_env = self.vector_env
+        num_parallel = vector_env.num_envs
+        if (num_episodes % num_parallel) != 0:
+            warnings.warn("Number of episodes is not divisible by number of parallel environments.")
+
+        aggs = []
+        num_done = 0
+        act = gym.vector.utils.create_empty_array(vector_env.action_space, n=1)[0]
+
+        while num_done < num_episodes:
+            cont = np.ones(num_parallel, dtype=bool)
+            just_done = np.zeros(num_parallel)
+            overflow = num_done + num_parallel - num_episodes
+            if overflow > 0:
+                cont[-overflow:] = False
+                just_done = just_done[:-overflow]
+            o, _ = vector_env.reset(seed=seed + num_done)
+            agg = reset_fn(cont, o)
+            state = None
+            while np.any(cont):
+                cont_a, cont_e, state = policy_fn(o[cont], state, just_done)
+
+                # We assume '0' is noop for actions
+                act.fill(0)
+
+                # We have to 'zip' the game/eye actions together.
+                act[cont] = np.stack((cont_a, cont_e), axis=1)
+                next_o, next_r, next_term, next_trunc, _ = vector_env.step(act)
+                next_done = next_term | next_trunc
+                agg = step_fn(agg, cont, o, act, next_o, next_r, next_term, next_trunc)
                 just_done = next_done[cont]
                 cont = cont & ~next_done
                 o = next_o
