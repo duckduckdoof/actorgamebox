@@ -20,8 +20,8 @@ import wandb
 from configs.globals import ROM
 from modules import environment as e
 from modules import utils
-from modules.actor_critic import ActorCriticPolicy
-from modules.agent import Agent
+from modules.actor_critic import ModActorCriticPolicy
+from modules.agent import ModAgent
 from modules.trainer import Trainer
 from modules.wm import WorldModel
 
@@ -95,19 +95,26 @@ def main(game=ROM.Pong_NoFrameskip):
     print(f"Action space: {env.action_space}\n")
 
     y_dim = config.wm['y_dim']
-    a_dim = env.action_space.n
-    g_policy = ActorCriticPolicy(
+    a_dim = env.game_action_space.n
+    e_dim = env.eye_action_space.n
+    policy = ModActorCriticPolicy(
         y_dim,
         a_dim,
+        e_dim,
         config.policy['actor'],
         config.policy['critic'],
         compile_=compile_,
         device=device
     )
-    g_agent = Agent(g_policy, env.action_space, config.action_stack)
+    agent = ModAgent(
+        policy, 
+        env.action_space, 
+        env.eye_action_space, 
+        config.action_stack
+    )
     wm = WorldModel(
         env.observation_space, 
-        g_agent.stack_act_space, 
+        agent.stack_act_space, 
         **config.wm, 
         compile_=compile_, 
         device=device
@@ -119,7 +126,7 @@ def main(game=ROM.Pong_NoFrameskip):
         env_selection,
         config.game,
         wm,
-        g_agent,
+        agent,
         seed,
         **config.trainer,
         wm_eval=config.wm_eval,
@@ -132,7 +139,7 @@ def main(game=ROM.Pong_NoFrameskip):
 
     print(f"Starting... (seed: {seed})\n")
     print(f"World Model # params: {utils.num_params(wm)}")
-    print(f"Game Agent  # params: {utils.num_params(g_agent)}")
+    print(f"Game Agent  # params: {utils.num_params(agent)}")
 
     # Train agent and WM
     while not trainer.is_finished():
@@ -147,7 +154,7 @@ def main(game=ROM.Pong_NoFrameskip):
     # Save models if we indicated so
     if config.save and not config.debug:
         torch.save(wm.state_dict(), Path(wandb.run.dir) / 'wm.pt')
-        torch.save(g_agent.state_dict(), Path(wandb.run.dir) / 'agent.pt')
+        torch.save(agent.state_dict(), Path(wandb.run.dir) / 'agent.pt')
         wandb.save('wm.pt')
         wandb.save('agent.pt')
         if config.wm_eval == "decoder":
