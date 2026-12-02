@@ -277,8 +277,8 @@ class EyePatchWrapper(gym.Wrapper):
         self.show_frame_info = show_frame_info
 
         # Organize action spaces for eye + game
-        self.game_action_space = env.action_space
-        self.eye_action_space = gym.spaces.Discrete(len(self.eye_action_to_displacement))
+        self.game_action_space_ = env.action_space
+        self.eye_action_space_ = gym.spaces.Discrete(len(self.eye_action_to_displacement))
         self.action_space = gym.spaces.MultiDiscrete([
             self.game_action_space.n,
             self.eye_action_space.n
@@ -286,11 +286,11 @@ class EyePatchWrapper(gym.Wrapper):
 
     @property
     def game_action_space(self):
-        return self.game_action_space
+        return self.game_action_space_
 
     @property
     def eye_action_space(self):
-        return self.eye_action_space
+        return self.eye_action_space_
 
     def __getattr__(self, name: str):
         if name.startswith('_'):
