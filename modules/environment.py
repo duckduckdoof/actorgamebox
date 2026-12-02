@@ -279,7 +279,7 @@ class EyePatchWrapper(gym.Wrapper):
         # Organize action spaces for eye + game
         self.game_action_space = env.action_space
         self.eye_action_space = gym.spaces.Discrete(len(self.eye_action_to_displacement))
-        self.action_space = gym.spaces.MultiDiscreteDiscrete([
+        self.action_space = gym.spaces.MultiDiscrete([
             self.game_action_space.n,
             self.eye_action_space.n
         ])
