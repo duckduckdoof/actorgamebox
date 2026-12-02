@@ -319,8 +319,9 @@ class ModActor(nn.Module):
         g_sample, e_sample = self.predict(stats)
         return g_sample, e_sample
 
-    def reinforce_loss(self, stats, a, adv, mask):
+    def reinforce_loss(self, stats, a, e, adv, mask):
         assert self.training
+        print("reinforce loss")
         g_log_probs, _, e_log_probs, _ = stats
 
         g_dtype = g_log_probs.dtype
@@ -330,7 +331,7 @@ class ModActor(nn.Module):
 
         e_dtype = e_log_probs.dtype
         adv, mask = adv.type(e_dtype), mask.type(e_dtype)
-        e_log_like = e_log_probs.gather(-1, a.unsqueeze(-1)).squeeze(-1)
+        e_log_like = e_log_probs.gather(-1, e.unsqueeze(-1)).squeeze(-1)
         e_reinforce_loss = mask.mean(-(adv * e_log_like))
         return g_reinforce_loss + e_reinforce_loss
 
@@ -385,14 +386,14 @@ class ModActorCriticTrainer:
 
         self._optimize = compile_(self._optimize)
 
-    def _optimize(self, x, a, target_v, ret, adv, seq_mask, it):
+    def _optimize(self, x, a, e, target_v, ret, adv, seq_mask, it):
         actor, critic = self.policy.actor, self.policy.critic
 
         # Actor loss train
         with self.autocast():
             actor_stats = actor.get_stats(x, full_precision=True)
             entropy_loss = actor.entropy_loss(actor_stats, seq_mask)
-            reinforce_loss = actor.reinforce_loss(actor_stats, a, adv, seq_mask)
+            reinforce_loss = actor.reinforce_loss(actor_stats, a, e, adv, seq_mask)
             actor_loss = reinforce_loss + self.entropy_coef * entropy_loss
 
             metrics = {
@@ -424,14 +425,7 @@ class ModActorCriticTrainer:
         self.critic_optim.step(critic_loss, batch_size, it)
         return metrics
 
-    def train(self, it, xs, final_x, as_, next_rs, next_terms):
-        print(f"xs: {xs.shape}")
-        print(f"final_x: {final_x.shape}")
-        print(f"as_: {as_.shape}")
-        print(f"next_rs: {next_rs.shape}")
-        print(f"next_terms: {next_terms.shape}")
-
-        print(f"as_: {as_[0]}")
+    def train(self, it, xs, final_x, as_, es_, next_rs, next_terms):
         policy = self.policy
         return_norm = self.return_norm
         critic = policy.critic
@@ -464,7 +458,7 @@ class ModActorCriticTrainer:
                 else:
                     adv = rets - baselines
 
-                x, a, ret, adv, seq_mask = [utils.flatten_seq(val) for val in (xs, as_, rets, adv, seq_masks)]
+                x, a, e, ret, adv, seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets, adv, seq_masks)]
                 if self.has_target:
                     target_v = utils.flatten_seq(target_vs)
 
@@ -477,7 +471,7 @@ class ModActorCriticTrainer:
                 }
 
         policy.train()
-        metrics = self._optimize(x, a, target_v, ret, adv, seq_mask, it)
+        metrics = self._optimize(x, a, e, target_v, ret, adv, seq_mask, it)
 
         if self.has_target:
             while (it - self._target_it) >= self.target_every:

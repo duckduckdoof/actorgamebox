@@ -543,7 +543,7 @@ class ModAgentTrainer:
             next_terms = torch.stack(next_terms, 0)
             next_rs = torch.stack(next_rs, 0)
 
-        p_metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, next_rs, next_terms)
+        p_metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, es_, next_rs, next_terms)
         return p_metrics
 
     @torch.no_grad()
