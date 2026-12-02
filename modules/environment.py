@@ -284,6 +284,20 @@ class EyePatchWrapper(gym.Wrapper):
             self.eye_action_space.n
         ])
 
+    @property
+    def game_action_space(self):
+        return self.game_action_space
+
+    @property
+    def eye_action_space(self):
+        return self.eye_action_space
+
+    def __getattr__(self, name: str):
+        if name.startswith('_'):
+            # This is used to prevent infinite recursion.
+            raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+        return self.get_wrapper_attr(name)
+
     def _get_bounds(self):
         return self.frame.shape[0] - self.patch_size[0], self.frame.shape[1] - self.patch_size[1]
 
