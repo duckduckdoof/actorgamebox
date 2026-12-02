@@ -95,8 +95,10 @@ def main(game=ROM.Pong_NoFrameskip):
     print(f"Action space: {env.action_space}\n")
 
     y_dim = config.wm['y_dim']
-    a_dim = env.game_action_space.n
-    e_dim = env.eye_action_space.n
+    game_action_space = env.get_wrapper_attr("game_action_space")
+    eye_action_space = env.get_wrapper_attr("eye_action_space")
+    a_dim = game_action_space.n
+    e_dim = eye_action_space.n
     policy = ModActorCriticPolicy(
         y_dim,
         a_dim,
@@ -108,8 +110,8 @@ def main(game=ROM.Pong_NoFrameskip):
     )
     agent = ModAgent(
         policy, 
-        env.action_space, 
-        env.eye_action_space, 
+        game_action_space, 
+        eye_action_space, 
         config.action_stack
     )
     wm = ModWorldModel(
