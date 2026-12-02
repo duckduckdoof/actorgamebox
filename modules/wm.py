@@ -380,7 +380,7 @@ class ModWorldModel(nn.Module):
         num_frames, h, _, c = obs_space.shape
         o_dim = num_frames * c
         o_res = h
-        a_dim = flat_stack_act_space.shape[0] + flat_stack_eye_space[0]
+        a_dim = flat_stack_act_space.shape[0] + flat_stack_eye_space.shape[0]
 
         self.o_dim = o_dim
         self.y_dim = y_dim
@@ -432,6 +432,13 @@ class ModWorldModel(nn.Module):
         return flat_a
 
     @torch.no_grad()
+    def flatten_eye(self, stacked_e, dtype=None):
+        if dtype is None:
+            dtype = torch.float
+        flat_e = utils.space_flatten(self.stack_eye_space, stacked_e, dtype=dtype)
+        return flat_e
+
+    @torch.no_grad()
     def encode(self, o, dtype=None):
         o = self.preprocess(o, dtype=dtype)
         y = self.encoder(o)
@@ -451,7 +458,7 @@ class ModWorldModel(nn.Module):
         for t in range(horizon):
             a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y)
             flat_a = self.flatten_actions(stacked_a, dtype=y.dtype)
-            flat_e = self.flatten_actions(stacked_e, dtype=y.dtype)
+            flat_e = self.flatten_eye(stacked_e, dtype=y.dtype)
             inp = torch.cat([y, flat_a, flat_e], -1)
 
             # Skip connection residuals
@@ -491,6 +498,8 @@ class ModWorldModel(nn.Module):
 
         # Similarity between predicted z and actual z
         inp = torch.cat([z, flat_a, flat_e], -1)
+        print(f"flat a: {flat_a.shape}")
+        print(f"flat e: {flat_e.shape}")
         pred_z = self.predictor(inp)
         sim_loss = self.predictor.loss(pred_z, next_z)
 
@@ -591,7 +600,7 @@ class ModWorldModelTrainer:
 
                 # Actions are two-D in the stack (B, Act_stack) (ex: [[0, 0, 3, 4]])
                 flat_a = wm.flatten_actions(stacked_a, dtype=dtype)
-                flat_e = wm.flatten_actions(stacked_e, dtype=dtype)
+                flat_e = wm.flatten_eye(stacked_e, dtype=dtype)
 
             repr_loss, repr_loss_metrics, yt, next_yt = wm.representation_loss(ot, next_ot, flat_a, flat_e, next_r, next_term)
 

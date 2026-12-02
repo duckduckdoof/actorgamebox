@@ -97,6 +97,9 @@ def main(game=ROM.Pong_NoFrameskip):
     y_dim = config.wm['y_dim']
     game_action_space = env.get_wrapper_attr("game_action_space")
     eye_action_space = env.get_wrapper_attr("eye_action_space")
+    print(f"Game Action Space: {game_action_space}")
+    print(f"Eye Action Space: {eye_action_space}")
+
     a_dim = game_action_space.n
     e_dim = eye_action_space.n
     policy = ModActorCriticPolicy(

@@ -440,7 +440,7 @@ class ModAgent(nn.Module):
         else:
             a_stack = cont_mask.apply(a_stack)
         if e_stack is None:
-            e_stack = torch.stack(tuple(torch.zeros_like(e) for _ in range(self.eye_stack)), 1)
+            e_stack = torch.stack(tuple(torch.zeros_like(e) for _ in range(self.act_stack)), 1)
         else:
             e_stack = cont_mask.apply(e_stack)
 
