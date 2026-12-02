@@ -117,6 +117,7 @@ def main(game=ROM.Pong_NoFrameskip):
     wm = ModWorldModel(
         env.observation_space, 
         agent.stack_act_space, 
+        agent.stack_eye_space,
         **config.wm, 
         compile_=compile_, 
         device=device
