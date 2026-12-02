@@ -139,9 +139,9 @@ def eye_env(
             gym.wrappers.FrameStackObservation,
             stack_size=frame_stack
         ) if frame_stack else None,
-        EpisodicLifeWrapper if episodic_life else None,
-        FireResetWrapper if episodic_life and 'Breakout' in game_name else None,
-        FireLifeWrapper if not episodic_life and 'Breakout' in game_name  else None,
+        ModEpisodicLifeWrapper if episodic_life else None,
+        ModFireResetWrapper if episodic_life and 'Breakout' in game_name else None,
+        ModFireLifeWrapper if not episodic_life and 'Breakout' in game_name  else None,
     ]
     wrappers = [w for w in wrappers if w]
     kwargs = {'full_action_space': full_action_space}
@@ -592,6 +592,128 @@ class FireLifeWrapper(gym.Wrapper):
             self.reset_reward = next_r_
             if not (next_term or next_trunc):
                 _, next_r_, next_term, next_trunc, _ = self.env.step(2)
+                self.reset_reward += next_r_
+        self.lives = lives
+        return next_o, next_r, next_term, next_trunc, info
+
+class ModEpisodicLifeWrapper(gym.Wrapper):
+    # different from AtariPreprocessing: real reset only when game over
+    # Modified for multi action space for saccade models.
+
+    def __init__(self, env):
+        super().__init__(env)
+        self.lives = 0
+        self.game_over = True
+
+    def _ale_lives(self):
+        return self.env.unwrapped.ale.lives()
+
+    def reset(self, **kwargs):
+        if self.game_over:
+            o, info = self.env.reset(**kwargs)
+        else:
+            # noop after lost life
+            o, _, _, _, info = self.env.step((0, 0))
+        self.lives = self._ale_lives()
+        return o, info
+
+    def step(self, action):
+        next_o, next_r, next_term, next_trunc, info = self.env.step(action)
+        self.game_over = next_term or next_trunc or self.game_over
+        lives = self._ale_lives()
+        if lives < self.lives and lives > 0:
+            next_term = True
+        self.lives = lives
+        return next_o, next_r, next_term, next_trunc, info
+
+class ModFireResetWrapper(gym.Wrapper):
+    # adopted from https://github.com/DLR-RM/stable-baselines3/blob/master/stable_baselines3/common/atari_wrappers.py
+    # Modified for multi action space for saccade models.
+
+    def __init__(self, env):
+        super().__init__(env)
+        action_meanings = env.unwrapped.get_action_meanings()
+        self.fire = len(action_meanings) >= 3 and action_meanings[1] == 'FIRE'
+        self.reset_reward = None
+
+    def reset(self, **kwargs):
+        if not self.fire:
+            return self.env.reset(**kwargs)
+
+        self.env.reset(**kwargs)
+
+        _, next_r, next_term, next_trunc, _ = self.env.step((1, 0))
+        self.reset_reward = next_r
+        if next_term or next_trunc:
+            self.env.reset(**kwargs)
+            self.reset_reward = 0
+
+        o, next_r, next_term, next_trunc, info = self.env.step((2, 0))
+        self.reset_reward += next_r
+        if next_term or next_trunc:
+            o, info = self.env.reset(**kwargs)
+            self.reset_reward = None
+
+        return o, info
+
+    def step(self, action):
+        next_o, next_r, next_term, next_trunc, info = self.env.step(action)
+        if self.reset_reward is not None:
+            next_r += self.reset_reward
+            self.reset_reward = None
+        return next_o, next_r, next_term, next_trunc, info
+
+
+class ModFireLifeWrapper(gym.Wrapper):
+    # adopted from https://github.com/DLR-RM/stable-baselines3/blob/master/stable_baselines3/common/atari_wrappers.py
+    # Modified for multi action space for saccade models.
+
+    def __init__(self, env):
+        super().__init__(env)
+        action_meanings = env.unwrapped.get_action_meanings()
+        self.fire = len(action_meanings) >= 3 and action_meanings[1] == 'FIRE'
+        self.lives = 0
+        self.reset_reward = None
+
+    def _ale_lives(self):
+        return self.env.unwrapped.ale.lives()
+
+    def reset(self, **kwargs):
+        if not self.fire:
+            return self.env.reset(**kwargs)
+
+        self.env.reset(**kwargs)
+
+        _, next_reward, next_term, next_trunc, _ = self.env.step((1, 0))
+        self.reset_reward = next_reward
+        if next_term or next_trunc:
+            self.env.reset(**kwargs)
+            self.reset_reward = 0
+
+        o, next_reward, next_term, next_trunc, info = self.env.step((2, 0))
+        self.reset_reward += next_reward
+        if next_term or next_trunc:
+            o, info = self.env.reset(**kwargs)
+            self.reset_reward = None
+
+        self.lives = self._ale_lives()
+        return o, info
+
+    def step(self, action):
+        next_o, next_r, next_term, next_trunc, info = self.env.step(action)
+        if self.reset_reward is not None:
+            next_r += self.reset_reward
+            self.reset_reward = None
+
+        if not self.fire:
+            return next_o, next_r, next_term, next_trunc, info
+
+        lives = self._ale_lives()
+        if not (next_term or next_trunc) and lives < self.lives and lives > 0:
+            _, next_r_, next_term, next_trunc, _ = self.env.step((1, 0))
+            self.reset_reward = next_r_
+            if not (next_term or next_trunc):
+                _, next_r_, next_term, next_trunc, _ = self.env.step((2, 0))
                 self.reset_reward += next_r_
         self.lives = lives
         return next_o, next_r, next_term, next_trunc, info
