@@ -378,9 +378,11 @@ class EyePatchWrapper(gym.Wrapper):
 
     def _update_patch_pos(self, disp: np.ndarray):
         """ Given vector displacement of patch position, update location """
+        # Clamp the movement on the edges of the frame.
+        max_y, max_x = self._get_bounds()
         updated_pos = self.patch_pos + disp
-        if self._in_bounds(updated_pos[0], updated_pos[1]):
-            self.patch_pos = updated_pos.astype(int)
+        updated_pos = np.clip(updated_pos, [0, 0], [max_y, max_x])
+        self.patch_pos = updated_pos.astype(int)
 
     def _get_info(self):
         return {
