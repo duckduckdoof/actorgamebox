@@ -448,36 +448,42 @@ class CoordEyePatchWrapper(gym.Wrapper):
 
     def __init__(self, env: EyePatchWrapper):
         super().__init__(env)
-        self.env = env
 
         # We are adding two channels with positional information, so edit the observation shape
         self.obs_shape = (*self.env.obs_shape[:-1], self.env.obs_shape[-1] + 2)
         self.observation_space = gym.spaces.Box(0, 255, self.obs_shape, dtype=np.uint8)
         self.action_space = self.env.action_space
+        self.grid = None
 
     def _get_coord_channels(self):
         """ Places Coord channels (y,x) into the channels of the image payload. """
-        h, w = self.env.patch_size[0], self.env.patch_size[1]
-        dy, dx = self.env.patch_pos[0], self.env.patch_pos[1]
-        yspace = np.arange(0, h) + dy
-        xspace = np.arange(0, w) + dx
+        h, w = self.env.patch_size
+        dy, dx = self.env.patch_pos
+        return self.grid[dy:dy+h, dx:dx+w]
 
-        yy_channel = np.tile(yspace[:, np.newaxis], (1, h)).astype(np.uint8)
-        xx_channel = np.tile(xspace[np.newaxis, :], (w, 1)).astype(np.uint8)
-
-        return np.stack((yy_channel, xx_channel), axis=-1)
+    def _update_grid(self):
+        fh, fw = self.env.frame.shape[:2]
+        ys = np.round(np.linspace(0, 255, fh)).astype(np.uint8)
+        xs = np.round(np.linspace(0, 255, fw)).astype(np.uint8)
+        grid = np.empty((fh, fw, 2), dtype=np.uint8)
+        grid[:, :, 0] = ys[:, None]
+        grid[:, :, 1] = xs[None, :]
+        self.grid = grid
 
     def reset(self, seed: int | None = None, options = None):
         frame, info = self.env.reset(seed, options)
-        coords = self._get_coord_channels()
-        frame = np.concatenate((frame, coords), axis=2)
-        return frame, info
+        # We don't need to compute the grid more than once.
+        if self.grid is None or self.grid.shape[:2] != self.env.frame.shape[:2]:
+            self._update_grid()
+        # Concat on the channel axis
+        cat = np.concatenate((frame, self._get_coord_channels()), axis=-1)
+        return cat, info
 
     def step(self, action):
-        obs, rew, term, trunc, info = self.env.step(action)
-        coords = self._get_coord_channels()
-        obs = np.concatenate((obs, coords), axis=2)
-        return obs, rew, term, trunc, info
+        frame, rew, term, trunc, info = self.env.step(action)
+        # Concat on the channel axis
+        cat = np.concatenate((frame, self._get_coord_channels()), axis=-1)
+        return cat, rew, term, trunc, info
 
 class EpisodicLifeWrapper(gym.Wrapper):
     # different from AtariPreprocessing: real reset only when game over

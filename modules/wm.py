@@ -499,7 +499,16 @@ class ModWorldModel(nn.Module):
         # Similarity between predicted z and actual z
         inp = torch.cat([z, flat_a, flat_e], -1)
         pred_z = self.predictor(inp)
-        sim_loss = self.predictor.loss(pred_z, next_z)
+
+        # Saccade: we want to focus only on gaze which sits on a spot.
+        # Since we have [z, flat_a, flat_e]
+        # flat_e: [noop, _, _, ...], [noop, _, _, ...], x4
+        # We will apply a weighted mask to each loss, based on how many noop (fixed gazes) there are.
+        shp = (flat_e.shape[0], self.stack_eye_space.shape[0], self.stack_eye_space.nvec[0])
+        fe = flat_e.reshape(*shp)
+        noop_rep = (fe[..., 0] == 1).sum(dim=-1) / self.stack_eye_space.shape[0]
+        mask = utils.Mask(noop_rep, noop_rep.sum().clamp(min=1e-6), False)
+        sim_loss = self.predictor.loss(pred_z, next_z, mask=mask)
 
         inp = torch.cat([yt, flat_a, flat_e, next_yt], -1)
         reward_stats = self.rew_predictor.get_stats(inp, full_precision=True)
