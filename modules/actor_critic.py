@@ -319,19 +319,26 @@ class ModActor(nn.Module):
         g_sample, e_sample = self.predict(stats)
         return g_sample, e_sample
 
-    def reinforce_loss(self, stats, a, e, adv, mask):
+    def reinforce_loss(self, stats, a, e, adv_g, adv_e, mask):
         assert self.training
+        print(f"a: {a.shape}")
+        print(f"e: {e.shape}")
+        print(f"adv_g: {adv_g}")
+        print(f"adv_e: {adv_e}")
+
         g_log_probs, _, e_log_probs, _ = stats
+        dtype = g_log_probs.dtype
 
-        g_dtype = g_log_probs.dtype
-        adv, mask = adv.type(g_dtype), mask.type(g_dtype)
-        g_log_like = g_log_probs.gather(-1, a.unsqueeze(-1)).squeeze(-1)
-        g_reinforce_loss = mask.mean(-(adv * g_log_like))
+        # detach() prevents actor gradients from interfering with critic/wm heads.
+        adv_g = adv_g.detach().type(dtype)
+        adv_e = adv_e.detach().type(dtype)
+        mask = mask.type(dtype)
 
-        e_dtype = e_log_probs.dtype
-        adv, mask = adv.type(e_dtype), mask.type(e_dtype)
-        e_log_like = e_log_probs.gather(-1, e.unsqueeze(-1)).squeeze(-1)
-        e_reinforce_loss = mask.mean(-(adv * e_log_like))
+        g_log_like = g_log_probs.gather(-1, a.long().unsqueeze(-1)).squeeze(-1)
+        e_log_like = e_log_probs.gather(-1, e.long().unsqueeze(-1)).squeeze(-1)
+
+        g_reinforce_loss = mask.mean(-(adv_g * g_log_like))
+        e_reinforce_loss = mask.mean(-(adv_e * e_log_like))
         return g_reinforce_loss + e_reinforce_loss
 
     def entropy_loss(self, stats, mask):
@@ -392,7 +399,7 @@ class ModActorCriticTrainer:
         with self.autocast():
             actor_stats = actor.get_stats(x, full_precision=True)
             entropy_loss = actor.entropy_loss(actor_stats, seq_mask)
-            reinforce_loss = actor.reinforce_loss(actor_stats, a, e, adv, seq_mask)
+            reinforce_loss = actor.reinforce_loss(actor_stats, a, e, adv, adv, seq_mask)
             actor_loss = reinforce_loss + self.entropy_coef * entropy_loss
 
             metrics = {
