@@ -339,23 +339,22 @@ class ModActor(nn.Module):
 
         g_reinforce_loss = mask.mean(-(adv_g * g_log_like))
         e_reinforce_loss = mask.mean(-(adv_e * e_log_like))
-        return g_reinforce_loss + e_reinforce_loss
+        return g_reinforce_loss, e_reinforce_loss
 
     def entropy_loss(self, stats, mask):
         assert self.training
         g_log_probs, g_probs, e_log_probs, e_probs = stats
+        mask = mask.type(g_log_probs.dtype)
 
         g_log_probs = g_log_probs.clone()
         g_log_probs[g_probs == 0] = 0
-        g_neg_entropy = (g_probs * g_log_probs).sum(-1)
-        g_loss = mask.type(g_probs.dtype).mean(g_neg_entropy)
+        g_ent_loss = mask.mean((g_probs * g_log_probs).sum(-1))
 
         e_log_probs = e_log_probs.clone()
         e_log_probs[e_probs == 0] = 0
-        e_neg_entropy = (e_probs * e_log_probs).sum(-1)
-        e_loss = mask.type(e_probs.dtype).mean(e_neg_entropy)
+        e_ent_loss = mask.mean((e_probs * e_log_probs).sum(-1))
 
-        return g_loss + e_loss
+        return g_ent_loss, e_ent_loss
 
 class ModActorCriticTrainer:
     """ Trainer for AC """
@@ -398,13 +397,13 @@ class ModActorCriticTrainer:
         # Actor loss train
         with self.autocast():
             actor_stats = actor.get_stats(x, full_precision=True)
-            entropy_loss = actor.entropy_loss(actor_stats, seq_mask)
-            reinforce_loss = actor.reinforce_loss(actor_stats, a, e, adv, adv, seq_mask)
-            actor_loss = reinforce_loss + self.entropy_coef * entropy_loss
+            entr_g_loss, _ = actor.entropy_loss(actor_stats, seq_mask)
+            reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv, adv, seq_mask)
+            actor_loss = reinf_g_loss + self.entropy_coef * entr_g_loss
 
             metrics = {
-                'reinforce_loss': reinforce_loss,
-                'entropy_loss': entropy_loss,
+                'reinforce_loss': reinf_g_loss,
+                'entropy_loss': entr_g_loss,
                 'actor_loss': actor_loss
             }
 

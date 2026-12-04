@@ -144,7 +144,7 @@ def main(game=ROM.Pong_NoFrameskip):
     )
 
     if config.debug:
-        print("DEBUG MODE")
+        print("\n =============== DEBUG MODE ===============\n")
     print(f"\nStarting... (seed: {seed})\n")
     print(f"World Model # params: {utils.num_params(wm)}")
     print(f"Game Agent  # params: {utils.num_params(agent)}\n")
