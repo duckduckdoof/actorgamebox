@@ -392,6 +392,7 @@ class ModWorldModel(nn.Module):
         self.trans_predictor = compile_(nets.VectorMLP(y_dim + a_dim, y_dim, **trans_predictor, device=device))
         self.rew_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim, **rew_predictor, device=device))
         self.term_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim, **term_predictor, device=device))
+        self.ensemble_predictor = compile_(nets.BatchedEnsembleModule(y_dim, a_dim, 512, num_heads=5, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef

@@ -290,13 +290,14 @@ class LayerNorm(nn.LayerNorm):
 
 class BatchedLayerNorm(nn.Module):
     """ Custom Batched Layer normalization for ensemble prediction. """
-    def __init__(self, num_heads: int, dim: int, eps: float = 1e-5):
+    def __init__(self, num_heads: int, dim: int, eps: float = 1e-5, device=None):
         super().__init__()
         self.dim = dim
         self.eps = eps
+        factory_kwargs = {"device": device}
 
-        self.weight = nn.Parameter(torch.ones(num_heads, 1, dim))
-        self.bias = nn.Parameter(torch.zeros(num_heads, 1, dim))
+        self.weight = nn.Parameter(torch.ones(num_heads, 1, dim), factory_kwargs=factory_kwargs)
+        self.bias = nn.Parameter(torch.zeros(num_heads, 1, dim), factory_kwargs=factory_kwargs)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.layer_norm(x, (self.dim,), eps=self.eps)
@@ -309,11 +310,12 @@ _norm_modules = (nn.BatchNorm1d, nn.BatchNorm2d, nn.LayerNorm, LayerNorm, nn.Gro
 
 class BatchedLinear(nn.Module):
     """ Batched Linear for ensemble model; can also use BatchedLayerNorm """
-    def __init__(self, num_heads: int, in_dim: int, out_dim: int):
+    def __init__(self, num_heads: int, in_dim: int, out_dim: int, device=None):
         super().__init__()
         self.num_heads = num_heads
-        self.weight = nn.Parameter(torch.empty(num_heads, in_dim, out_dim))
-        self.bias = nn.Parameter(torch.empty(num_heads, 1, out_dim))
+        factory_kwargs = {"device": device}
+        self.weight = nn.Parameter(torch.empty(num_heads, in_dim, out_dim), factory_kwargs=factory_kwargs)
+        self.bias = nn.Parameter(torch.empty(num_heads, 1, out_dim), factory_kwargs=factory_kwargs)
         self.reset_parameters()
 
     def reset_parameters(self):
@@ -321,7 +323,11 @@ class BatchedLinear(nn.Module):
         bound = 1.0 / math.sqrt(self.weight.shape[1])
         with torch.no_grad():
             for k in range(self.num_heads):
-                w = torch.empty(self.weight.shape[2], self.weight.shape[1])
+                w = torch.empty(
+                    self.weight.shape[2], 
+                    self.weight.shape[1],
+                    device=self.weight.device
+                )
                 nn.init.kaiming_uniform_(w, a=math.sqrt(5))
                 self.weight[k].copy_(w.t())
                 nn.init.uniform_(self.bias[k], -bound, bound)
@@ -334,17 +340,18 @@ class BatchedLinear(nn.Module):
 
 class BatchedEnsembleModule(nn.Module):
     """ Batched Ensemble of MLP networks which utilize both BatchedLinear/BatchedLayerNorm """
-    def __init__(self, y_dim: int, a_dim: int, hidden_dim: int, num_heads: int = 5):
+    def __init__(self, y_dim: int, a_dim: int, hidden_dim: int, num_heads: int = 5, device=None):
         super().__init__()
         self.num_heads = num_heads
+        factory_kwargs = {"device": device}
         self.nets = nn.Sequential(
-            BatchedLinear(num_heads, y_dim + a_dim, hidden_dim),
-            BatchedLayerNorm(num_heads, hidden_dim),
+            BatchedLinear(num_heads, y_dim + a_dim, hidden_dim, **factory_kwargs),
+            BatchedLayerNorm(num_heads, hidden_dim, **factory_kwargs),
             nn.SiLU(),
-            BatchedLinear(num_heads, hidden_dim, hidden_dim),
-            BatchedLayerNorm(num_heads, hidden_dim),
+            BatchedLinear(num_heads, hidden_dim, hidden_dim, **factory_kwargs),
+            BatchedLayerNorm(num_heads, hidden_dim, **factory_kwargs),
             nn.SiLU(),
-            BatchedLinear(num_heads, hidden_dim, y_dim)
+            BatchedLinear(num_heads, hidden_dim, y_dim, **factory_kwargs)
         )
 
     def forward(self, inp):
