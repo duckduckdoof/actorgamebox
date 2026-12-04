@@ -255,7 +255,7 @@ class ModActorCriticPolicy(nn.Module):
     def __init__(self, x_dim, a_dim, e_dim, actor, critic, *, compile_, device=None):
         super().__init__()
         self.actor = compile_(ModActor(x_dim, a_dim, e_dim, **actor, device=device))
-        self.critic = compile_(nets.ScalarMLP(x_dim, **critic, device=device))
+        self.critic = compile_(nets.DualHeadScalarMLP(x_dim, **critic, device=device))
 
     @torch.no_grad()
     def forward(self, x, temperature=1):
@@ -321,11 +321,6 @@ class ModActor(nn.Module):
 
     def reinforce_loss(self, stats, a, e, adv_g, adv_e, mask):
         assert self.training
-        print(f"a: {a.shape}")
-        print(f"e: {e.shape}")
-        print(f"adv_g: {adv_g}")
-        print(f"adv_e: {adv_e}")
-
         g_log_probs, _, e_log_probs, _ = stats
         dtype = g_log_probs.dtype
 
@@ -360,19 +355,21 @@ class ModActorCriticTrainer:
     """ Trainer for AC """
 
     def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
-                gamma, lmbda, entropy_coef, target_decay, target_returns, target_coef, target_every,
+                gamma, lmbda, g_entropy_coef, e_entropy_coef, target_decay, target_returns, target_coef, target_every,
                 *, total_its, rng, autocast, compile_):
 
         self.policy = policy
         self.reward_act = nets.activation(reward_act)
-        self.return_norm = ReturnNorm(device=utils.device(policy) if return_norm else None)
+        self.return_norm_extr = ReturnNorm(device=utils.device(policy) if return_norm else None)
+        self.return_norm_intr = ReturnNorm(device=utils.device(policy) if return_norm else None)
 
         self.actor_optim = nets.Optimizer(policy.actor, **actor_optimizer, total_its=total_its, autocast=autocast)
         self.critic_optim = nets.Optimizer(policy.critic, **critic_optimizer, total_its=total_its, autocast=autocast)
 
         self.gamma = gamma
         self.lmbda = lmbda
-        self.entropy_coef = entropy_coef
+        self.g_entropy_coef = g_entropy_coef
+        self.e_entropy_coef = e_entropy_coef
 
         if target_decay < 1 and target_every > 0:
             self.has_target = True
@@ -391,92 +388,127 @@ class ModActorCriticTrainer:
 
         self._optimize = compile_(self._optimize)
 
-    def _optimize(self, x, a, e, target_v, ret, adv, seq_mask, it):
+    def _optimize(self, x, a, e, target_v_extr, target_v_intr, ret_extr, ret_intr, adv_extr, adv_intr, seq_mask, it):
         actor, critic = self.policy.actor, self.policy.critic
 
         # Actor loss train
         with self.autocast():
             actor_stats = actor.get_stats(x, full_precision=True)
-            entr_g_loss, _ = actor.entropy_loss(actor_stats, seq_mask)
-            reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv, adv, seq_mask)
-            actor_loss = reinf_g_loss + self.entropy_coef * entr_g_loss
+            entr_g_loss, entr_e_loss = actor.entropy_loss(actor_stats, seq_mask)
+            reinf_g_loss, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_intr, seq_mask)
+
+            actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
+            actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
 
             metrics = {
-                'reinforce_loss': reinf_g_loss,
-                'entropy_loss': entr_g_loss,
-                'actor_loss': actor_loss
+                'game_reinforce_loss': reinf_g_loss,
+                'game_entropy_loss': entr_g_loss,
+                'game_actor_loss': actor_g_loss,
+                'eye_reinforce_loss': reinf_e_loss,
+                'eye_entropy_loss': entr_e_loss,
+                'eye_actor_loss': actor_e_loss
             }
 
         batch_size = x.shape[0]
+        actor_loss = actor_g_loss + actor_e_loss
         self.actor_optim.step(actor_loss, batch_size, it)
 
         # Critic loss train
         with self.autocast():
             critic_stats = critic.get_stats(x, full_precision=True)
-            return_loss = critic.loss(critic_stats, ret, seq_mask)
+            return_extr_loss, return_intr_loss = critic.loss(critic_stats, ret_extr, ret_intr, seq_mask)
 
             if self.has_target:
-                target_loss = critic.loss(critic_stats, target_v, seq_mask)
-                critic_loss = return_loss + self.target_coef * target_loss
+                target_extr_loss, target_intr_loss = critic.loss(critic_stats, target_v_extr, target_v_intr, seq_mask)
+                critic_extr_loss = return_extr_loss + self.target_coef * target_extr_loss
+                critic_intr_loss = return_intr_loss + self.target_coef * target_intr_loss
                 metrics.update({
-                    'return_loss': return_loss,
-                    'target_loss': target_loss,
-                    'critic_loss': critic_loss
+                    'extrinsic_return_loss': return_extr_loss,
+                    'extrinsic_target_loss': target_extr_loss,
+                    'extrinsic_critic_loss': critic_extr_loss,
+                    'intrinsic_return_loss': return_intr_loss,
+                    'intrinsic_target_loss': target_intr_loss,
+                    'intrinsic_critic_loss': critic_intr_loss,
                 })
             else:
-                critic_loss = return_loss
-                metrics['critic_loss'] = critic_loss
+                critic_extr_loss = return_extr_loss
+                critic_intr_loss = return_intr_loss
+                metrics['extrinsic_critic_loss'] = critic_extr_loss
+                metrics['intrinsic_critic_loss'] = critic_intr_loss
 
+        critic_loss = critic_extr_loss + critic_intr_loss
         self.critic_optim.step(critic_loss, batch_size, it)
         return metrics
 
-    def train(self, it, xs, final_x, as_, es_, next_rs, next_terms):
+    def train(self, it, xs, final_x, as_, es_, next_rs_extr, next_rs_intr, next_terms):
         policy = self.policy
-        return_norm = self.return_norm
+        return_norm_extr = self.return_norm_extr
+        return_norm_intr = self.return_norm_intr
         critic = policy.critic
 
         critic.eval()
         with self.autocast(), torch.no_grad():
-                vs = utils.apply_seq(critic, xs)
+            if self.has_target:
+                self.target_critic.eval()
+                target_vs_extr, target_vs_intr = utils.apply_seq(self.target_critic, xs)
 
-                if self.has_target:
-                    self.target_critic.eval()
-                    target_vs = utils.apply_seq(self.target_critic, xs)
+            if self.has_target and self.target_returns:
+                final_target_v_extr, final_target_v_intr = self.target_critic(final_x)
 
-                if self.has_target and self.target_returns:
-                    final_target_v = self.target_critic(final_x)
-                    next_vs = torch.cat([target_vs[1:], final_target_v.unsqueeze(0)], 0)
-                    baselines = target_vs
-                else:
-                    final_v = critic(final_x)
-                    next_vs = torch.cat([vs[1:], final_v.unsqueeze(0)], 0)
-                    baselines = vs
+                next_vs_extr = torch.cat([target_vs_extr[1:], final_target_v_extr.unsqueeze(0)], 0)
+                baselines_extr = target_vs_extr
 
-                next_masks = utils.get_mask(1 - next_terms.to(next_rs.dtype))
-                seq_masks = next_masks.cumulative_sequence(shifted=True)
-                next_gammas = next_masks.values * self.gamma
-                rets = utils.lamdba_return(self.reward_act(next_rs), next_vs, next_gammas, self.lmbda)
+                next_vs_intr = torch.cat([target_vs_intr[1:], final_target_v_intr.unsqueeze(0)], 0)
+                baselines_intr = target_vs_intr
+            else:
+                # We moved this out of the top
+                vs_extr, vs_intr = utils.apply_seq(critic, xs)
+                final_v_extr, final_v_intr = critic(final_x)
 
-                if return_norm is not None:
-                    return_norm.update(rets)
-                    adv = return_norm(rets) - return_norm(baselines)
-                else:
-                    adv = rets - baselines
+                next_vs_extr = torch.cat([vs_extr[1:], final_v_extr.unsqueeze(0)], 0)
+                baselines_extr = vs_extr
 
-                x, a, e, ret, adv, seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets, adv, seq_masks)]
-                if self.has_target:
-                    target_v = utils.flatten_seq(target_vs)
+                next_vs_intr = torch.cat([vs_intr[1:], final_v_intr.unsqueeze(0)], 0)
+                baselines_intr = vs_intr
 
-                batch_metrics = {
-                    'rewards': next_rs.mean(),
-                    'terminals': next_terms.float().mean(),
-                    'values': vs.mean(),
-                    'advantages': adv.mean(),
-                    'returns': rets.mean()
-                }
+            next_masks = utils.get_mask(1 - next_terms.to(next_rs_extr.dtype))
+            seq_masks = next_masks.cumulative_sequence(shifted=True)
+            next_gammas = next_masks.values * self.gamma
+
+            rets_extr = utils.lamdba_return(self.reward_act(next_rs_extr), next_vs_extr, next_gammas, self.lmbda)
+            rets_intr = utils.lamdba_return(self.reward_act(next_rs_intr), next_vs_intr, next_gammas, self.lmbda)
+
+            if return_norm_extr is not None:  
+                # We might need to only get the returns which fit in the episode.
+                return_norm_extr.update(seq_masks.select(rets_extr))
+                adv_extr = return_norm_extr(rets_extr) - return_norm_extr(baselines_extr)
+            else:
+                adv_extr = rets_extr - baselines_extr
+            if return_norm_intr is not None:
+                return_norm_intr.update(seq_masks.select(rets_intr))
+                adv_intr = return_norm_intr(rets_intr) - return_norm_intr(baselines_intr)
+            else:
+                adv_intr = rets_intr - baselines_intr
+
+            x, a, e, ret_e, ret_i, adv_e, adv_i, seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr,  adv_extr, adv_intr, seq_masks)]
+            if self.has_target:
+                target_v_extr = utils.flatten_seq(target_vs_extr)
+                target_v_intr = utils.flatten_seq(target_vs_intr)
+
+            batch_metrics = {
+                'extrinsic_rewards': next_rs_extr.mean(),
+                'intrinsic_rewards': next_rs_intr.mean(),
+                'extrinsic_values': vs_extr.mean(),
+                'intrinsic_values': vs_intr.mean(),
+                'extrinsic_advantages': adv_extr.mean(),
+                'intrinsic_advantages': adv_intr.mean(),
+                'extrinsic_returns': rets_extr.mean(),
+                'intrinsic_returns': rets_intr.mean(),
+                'terminals': next_terms.float().mean()
+            }
 
         policy.train()
-        metrics = self._optimize(x, a, e, target_v, ret, adv, seq_mask, it)
+        metrics = self._optimize(x, a, e, target_v_extr, target_v_intr, ret_e, ret_i, adv_e, adv_i, seq_mask, it)
 
         if self.has_target:
             while (it - self._target_it) >= self.target_every:

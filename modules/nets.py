@@ -584,6 +584,153 @@ class ScalarMLP(nn.Module):
         loss = error.mean() if mask is None else mask.mean(error)
         return loss
 
+class DualHeadScalarMLP(nn.Module):
+    """ Same logic as Scalar MLP, but with modified stem+dual heads (for critic extrinsic/intrinsic reward) """
+
+    def __init__(self, in_dim, dims, norm, act, init, out_init, dist, pred, device=None, **kwargs):
+        super().__init__()
+        self.dist = dist
+        self.pred = pred
+
+        kw = kwargs
+        if dist == 'mse':
+            self.symlog = kw['symlog']
+            out_dim = 1
+        elif dist == 'bernoulli':
+            out_dim = 1
+        elif dist == 'twohot':
+            self.symlog = kw['symlog']
+            num_bins, low, high = kw['num_bins'], kw['low'], kw['high']
+            out_dim = num_bins
+            bins = utils.bins(low, high, num_bins, device=device)
+            self.register_buffer('bins', bins)
+            if self.symlog:
+                bins_symexp = utils.symexp(bins)
+                self.register_buffer('bins_symexp', bins_symexp)
+        else:
+            raise ValueError(f"Unknown dist: {dist}")
+
+        modules, backbone_dim = mlp(in_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
+        self.stem = nn.Sequential(*modules)
+        self.h1 = init_(nn.Linear(backbone_dim, out_dim, bias=True, device=device), out_init)
+        self.h2 = init_(nn.Linear(backbone_dim, out_dim, bias=True, device=device), out_init)
+
+    def get_stats(self, inp, full_precision=False):
+        s = self.stem(inp)
+        out1 = self.h1(s)
+        out2 = self.h2(s)
+        dist = self.dist
+
+        if full_precision and dist in ('twohot', 'bernoulli'):
+            out1 = out1.type(torch.float32)
+            out2 = out2.type(torch.float32)
+        if dist == 'mse':
+            mean1 = out1.squeeze(-1)
+            mean2 = out2.squeeze(-1)
+            return mean1, mean2
+        elif dist == 'bernoulli':
+            logits1 = out1.squeeze(-1)
+            logits2 = out2.squeeze(-1)
+            return logits1, logits2
+        elif dist == 'twohot':
+            logits1 = out1
+            logits2 = out2
+            log_probs1 = torch.log_softmax(logits1, -1)
+            log_probs2 = torch.log_softmax(logits2, -1)
+            probs1 = torch.exp(log_probs1)
+            probs2 = torch.exp(log_probs2)
+            return log_probs1, probs1, log_probs2, probs2
+        else:
+            return NotImplementedError()
+
+    @torch.no_grad()
+    def predict(self, stats):
+        dist, pred = self.dist, self.pred
+        if dist == 'mse':
+            if pred not in ('mean', 'mode'):
+                raise ValueError(f"Invalid pred '{pred}' for dist '{dist}'.")
+            mean1, mean2 = stats.detach()
+            if self.symlog:
+                mean1 = utils.symexp(mean1)
+                mean2 = utils.symexp(mean2)
+            return mean1, mean2
+
+        elif dist == 'bernoulli':
+            logits1, logits2 = stats.detach()
+            probs1 = torch.sigmoid(logits1)
+            probs2 = torch.sigmoid(logits2)
+            if pred == 'mean':
+                return probs1, probs2
+            elif pred == 'mode':
+                mode1 = probs1 > 0.5
+                mode2 = probs2 > 0.5
+                return mode1, mode2
+            elif pred == 'sample':
+                return utils.sample_bernoulli(probs1), utils.sample_bernoulli(probs2)
+            else:
+                raise ValueError(f"Invalid pred '{pred}' for dist '{dist}'")
+
+        elif dist == 'twohot':
+            _, probs1, _, probs2 = stats
+            probs1 = probs1.detach()
+            probs2 = probs2.detach()
+            bins = self.bins_symexp if self.symlog else self.bins
+            if pred == 'mean':
+                mean1 = (probs1 * bins.unsqueeze(0)).sum(-1)
+                mean2 = (probs2 * bins.unsqueeze(0)).sum(-1)
+                return mean1, mean2
+            elif pred == 'mode':
+                idx1 = torch.argmax(probs1, -1)
+                idx2 = torch.argmax(probs2, -1)
+                return bins.index_select(0, idx1), bins.index_select(0, idx2)
+            elif pred == 'sample':
+                idx1 = utils.sample_categorical(probs1)
+                idx2 = utils.sample_categorical(probs2)
+                return bins.index_select(0, idx1), bins.index_select(0, idx2)
+            else:
+                raise ValueError(f"Invalid pred '{pred}' for dist '{dist}'")
+
+        else:
+            raise NotImplementedError()
+
+    def forward(self, inp):
+        stats = self.get_stats(inp)
+        pred = self.predict(stats)
+        return pred
+
+    def loss(self, stats, target1, target2, mask=None):
+        assert self.training
+        dist = self.dist
+
+        if dist == 'bernoulli':
+            logits1, logits2 = stats
+            error1 = F.binary_cross_entropy_with_logits(logits1, target1.type(logits1.dtype), reduction='none')
+            error2 = F.binary_cross_entropy_with_logits(logits2, target2.type(logits2.dtype), reduction='none')
+        else:
+            if self.symlog:
+                target1 = utils.symlog(target1)
+                target2 = utils.symlog(target2)
+
+            if dist == 'mse':
+                mean1, mean2 = stats
+                target1 = target1.type(mean1.dtype)
+                target2 = target2.type(mean1.dtype)
+                error1 = F.mse_loss(mean1, target1, reduction='none')
+                error2 = F.mse_loss(mean2, target2, reduction='none')
+            elif dist == 'twohot':
+                log_probs1, _, log_probs2, _ = stats
+                target1 = utils.two_hot(target1.unsqueeze(-1), self.bins)
+                target2 = utils.two_hot(target2.unsqueeze(-1), self.bins)
+                log_like1 = (log_probs1 * target1.type(log_probs1.dtype)).sum(-1)
+                log_like2 = (log_probs2 * target2.type(log_probs2.dtype)).sum(-1)
+                error1, error2 = -log_like1, -log_like2
+            else:
+                raise NotImplementedError(dist)
+
+        loss1 = error1.mean() if mask is None else mask.mean(error1)
+        loss2 = error2.mean() if mask is None else mask.mean(error2)
+        return loss1, loss2
+
 class VectorMLP(nn.Module):
 
     def __init__(self, in_dim, out_dim, dims, norm, act, init, out_bias, out_norm, objective, device=None):

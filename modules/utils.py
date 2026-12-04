@@ -292,14 +292,14 @@ def get_mask(values):
         complete = torch.all(values).item()
         values = values.float()
         if complete:
-            count = torch.as_tensor(values.ndim, dtype=torch.float, device=values.device)
+            count = torch.as_tensor(values.numel(), dtype=torch.float, device=values.device)
         else:
             count = values.sum()
     else:
         if values.dtype != torch.float:
             values = values.float()
         count = values.sum()
-        complete = (count.long() == values.ndim).item()
+        complete = (count.long() == values.numel()).item()
     return Mask(values, count, complete)
 
 # Function utility methods
@@ -401,11 +401,12 @@ class Mask:
     def __getitem__(self, idx):
         values = self.values[idx]
         if self.complete:
-            count = torch.as_tensor(values.ndim, dtype=torch.float, device=values.device)
+            count = torch.as_tensor(values.numel(), dtype=torch.float, device=values.device)
             complete = True
             return Mask(values, count, complete)
         count = values.sum()
-        complete = (count.long() == values.ndim).item()
+        # FIX: ndim vs. numel
+        complete = (count.long() == values.numel()).item()
         return Mask(values, count, complete)
 
     def reshape(self, shape):
@@ -425,7 +426,10 @@ class Mask:
 
     def select(self, value):
         if self.complete:
-            return value
+            if self.values.ndim == 0:
+                return map_structure(lambda x: x.unsqueeze(0), value)
+            end_dim = self.values.ndim - 1
+            return map_structure(lambda x: x.flatten(0, end_dim), value)
         select = (self.values == 1)
         return map_structure(lambda x: x[select], value)
 
@@ -445,7 +449,7 @@ class Mask:
     def mean(self, value):
         if self.complete:
             return map_structure(lambda x: x.mean(), value)
-        return map_structure(lambda x: (unsqueeze_as(self.values, x) * x).sum() / self.count, value)
+        return map_structure(lambda x: (unsqueeze_as(self.values, x) * x).sum() / self.count.clamp(min=1), value)
 
     def clone(self):
         return Mask(self.values, self.count, self.complete)
@@ -463,7 +467,7 @@ class Mask:
 
         values = torch.cumprod(values, dim=(1 if batch_first else 0))
         count = values.sum()
-        complete = (count.long() == values.ndim).item()
+        complete = (count.long() == values.numel()).item()
         return Mask(values, count, complete)
 
     def cat(self, other, dim):
