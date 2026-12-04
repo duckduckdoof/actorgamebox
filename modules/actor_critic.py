@@ -355,7 +355,8 @@ class ModActorCriticTrainer:
     """ Trainer for AC """
 
     def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
-                gamma, lmbda, g_entropy_coef, e_entropy_coef, target_decay, target_returns, target_coef, target_every,
+                gamma_extr, gamma_intr, lmbda, g_entropy_coef, e_entropy_coef, 
+                target_decay, target_returns, target_coef, target_every,
                 *, total_its, rng, autocast, compile_):
 
         self.policy = policy
@@ -366,7 +367,8 @@ class ModActorCriticTrainer:
         self.actor_optim = nets.Optimizer(policy.actor, **actor_optimizer, total_its=total_its, autocast=autocast)
         self.critic_optim = nets.Optimizer(policy.critic, **critic_optimizer, total_its=total_its, autocast=autocast)
 
-        self.gamma = gamma
+        self.gamma_extr = gamma_extr
+        self.gamma_intr = gamma_intr
         self.lmbda = lmbda
         self.g_entropy_coef = g_entropy_coef
         self.e_entropy_coef = e_entropy_coef
@@ -473,10 +475,12 @@ class ModActorCriticTrainer:
 
             next_masks = utils.get_mask(1 - next_terms.to(next_rs_extr.dtype))
             seq_masks = next_masks.cumulative_sequence(shifted=True)
-            next_gammas = next_masks.values * self.gamma
+            next_gammas_extr = next_masks.values * self.gamma_extr
+            next_gammas_intr = next_masks.values * self.gamma_intr
 
-            rets_extr = utils.lamdba_return(self.reward_act(next_rs_extr), next_vs_extr, next_gammas, self.lmbda)
-            rets_intr = utils.lamdba_return(self.reward_act(next_rs_intr), next_vs_intr, next_gammas, self.lmbda)
+            rets_extr = utils.lamdba_return(self.reward_act(next_rs_extr), next_vs_extr, next_gammas_extr, self.lmbda)
+            # intrinsic rewards may need to be further normalized.
+            rets_intr = utils.lamdba_return(self.reward_act(next_rs_intr), next_vs_intr, next_gammas_intr, self.lmbda)
 
             if return_norm_extr is not None:  
                 # We might need to only get the returns which fit in the episode.

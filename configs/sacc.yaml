@@ -179,6 +179,7 @@ trainer:
     policy_trainer:
       reward_act: none
       return_norm: true
+      # We are going to need to change these for the new dual-head AC
       gamma: 0.997
       lmbda: 0.95
       entropy_coef: 0.001

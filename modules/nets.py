@@ -288,9 +288,86 @@ class LayerNorm(nn.LayerNorm):
             out = super().forward(x)
         return out
 
+class BatchedLayerNorm(nn.Module):
+    """ Custom Batched Layer normalization for ensemble prediction. """
+    def __init__(self, num_heads: int, dim: int, eps: float = 1e-5):
+        super().__init__()
+        self.dim = dim
+        self.eps = eps
+
+        self.weight = nn.Parameter(torch.ones(num_heads, 1, dim))
+        self.bias = nn.Parameter(torch.zeros(num_heads, 1, dim))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = F.layer_norm(x, (self.dim,), eps=self.eps)
+        normed = x * self.weight + self.bias
+        return normed
+
 # Define accepted modules, including custom classes.
 _linear_modules = (nn.Linear, nn.Conv2d, nn.ConvTranspose2d)
 _norm_modules = (nn.BatchNorm1d, nn.BatchNorm2d, nn.LayerNorm, LayerNorm, nn.GroupNorm)
+
+class BatchedLinear(nn.Module):
+    """ Batched Linear for ensemble model; can also use BatchedLayerNorm """
+    def __init__(self, num_heads: int, in_dim: int, out_dim: int):
+        super().__init__()
+        self.num_heads = num_heads
+        self.weight = nn.Parameter(torch.empty(num_heads, in_dim, out_dim))
+        self.bias = nn.Parameter(torch.empty(num_heads, 1, out_dim))
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        # Each head for final output (H, B, out_dim) needs to init (out_dim, in_dim) matrix
+        bound = 1.0 / math.sqrt(self.weight.shape[1])
+        with torch.no_grad():
+            for k in range(self.num_heads):
+                w = torch.empty(self.weight.shape[2], self.weight.shape[1])
+                nn.init.kaiming_uniform_(w, a=math.sqrt(5))
+                self.weight[k].copy_(w.t())
+                nn.init.uniform_(self.bias[k], -bound, bound)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # If we are at the first layer, we have (B, in_dim), and we need (H, B, in_dim)
+        if x.ndim == 2:
+            x = x.unsqueeze(0).expand(self.num_heads, -1, -1)
+        return torch.bmm(x, self.weight) + self.bias
+
+class BatchedEnsembleModule(nn.Module):
+    """ Batched Ensemble of MLP networks which utilize both BatchedLinear/BatchedLayerNorm """
+    def __init__(self, y_dim: int, a_dim: int, hidden_dim: int, num_heads: int = 5):
+        super().__init__()
+        self.num_heads = num_heads
+        self.nets = nn.Sequential(
+            BatchedLinear(num_heads, y_dim + a_dim, hidden_dim),
+            BatchedLayerNorm(num_heads, hidden_dim),
+            nn.SiLU(),
+            BatchedLinear(num_heads, hidden_dim, hidden_dim),
+            BatchedLayerNorm(num_heads, hidden_dim),
+            nn.SiLU(),
+            BatchedLinear(num_heads, hidden_dim, y_dim)
+        )
+
+    def forward(self, inp):
+        # Given hidden state y and a=[game, eye] action stacks (=4)
+        return self.nets(inp)
+
+    def loss(self, y, a, y_next, mask, bootstrap_prob=0.8):
+        # We need to compare the ensemble predictions of y with actual y or imagined y.
+        # We stop gradients for y, a, y_next
+        preds = self.forward(y.detach(), a.detach())
+        target = y_next.detach().unsqueeze(0)
+
+        mse = (preds - target).pow(2).mean(dim=-1)
+
+        # Apply mask to episodes across all heads in ensemble
+        bootstrap_mask = (torch.rand_like(mse) > bootstrap_prob).to(mse.dtype)
+        mask = bootstrap_mask * mask.unsqueeze(0).to(mse.dtype)
+        return (mse * mask).sum() / mask.sum().clamp(min=1.0)
+
+    def intrinsic_reward(self, inp):
+        preds = self.forward(inp)
+        return preds.var(dim=0, unbiased=True).mean(dim=-1)
+
 
 class RandomIntensity(nn.Module):
     """ Adds random intensity to pixels. """
