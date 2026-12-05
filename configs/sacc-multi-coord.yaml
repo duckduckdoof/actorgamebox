@@ -204,6 +204,8 @@ trainer:
 
       actor_optimizer:
         type: adamw
+        # NOTE: this may need to be scaled down to 2e-6, since there
+        # may be an error in the SGF paper.
         base_lr: 2e-7
         end_lr: 2e-7
         warmup_its: 0
