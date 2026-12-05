@@ -657,7 +657,7 @@ class ModWorldModelTrainer:
             dtype = torch.half if autocast._enabled else torch.float
             o = self.wm.preprocess(o, dtype=dtype)
             t = self._get_viz_target(o)
-            recon = self.decoder(t.detach())
+            recon = self.decoder(y.detach())
             rgb_loss = F.mse_loss(recon[:, :3].float(), t[:, :3], reduction='none').sum([-3, -2, -1]).mean()
             if self.decoder_channels == 4:
                 gray_loss = F.mse_loss(recon[:, 3:4].float(), t[:, 3:4], reduction='none').sum([-3, -2, -1]).mean() 
