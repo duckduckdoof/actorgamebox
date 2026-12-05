@@ -588,7 +588,7 @@ class ModWorldModelTrainer:
 
         if eval_mode == 'decoder':
             # We only want the first 3-4 channels, ignoring the coordconv channels (if present)
-            frames, _, _, channels = wm.obs_space
+            frames, _, _, channels = wm.obs_space.shape
             self.decoder_channels = 4 if (channels == 5) or (channels == 6) else 3
             device = next(wm.parameters()).device
             self.decoder = compile_(nn.Sequential(*nets.transpose_cnn(
