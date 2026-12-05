@@ -42,3 +42,4 @@ else
                 --name $GAME.$SEED-$CONFIG \
                 --group debug \
                 --debug
+fi

@@ -41,3 +41,4 @@ else
 		--seed $SEED \
 		--name $GAME.$SEED-$CONFIG \
 		--group $GAME
+fi
