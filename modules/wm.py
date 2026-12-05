@@ -587,9 +587,12 @@ class ModWorldModelTrainer:
         self.autocast = autocast
 
         if eval_mode == 'decoder':
+            # We only want the first 3-4 channels, ignoring the coordconv channels (if present)
+            frames, _, _, channels = wm.obs_space
+            self.decoder_channels = 4 if (channels == 5) or (channels == 6) else 3
             device = next(wm.parameters()).device
             self.decoder = compile_(nn.Sequential(*nets.transpose_cnn(
-                wm.y_dim, wm.o_dim, **debug['decoder'], memory_format=torch.channels_last, device=device
+                wm.y_dim, self.decoder_channels * frames, **debug['decoder'], memory_format=torch.channels_last, device=device
             )))
             self.decoder_optim = nets.Optimizer(self.decoder, **debug['optimizer'], total_its=total_its, autocast=autocast)
         elif eval_mode != 'none':
@@ -597,6 +600,11 @@ class ModWorldModelTrainer:
 
         self._optimize = compile_(self._optimize)
         self._optimize_decoder = compile_(self._optimize_decoder)
+
+    def _get_viz_target(self, o):
+        """ Given a (RGB, (GRAY), (CCY, CCX)) observation, get the part without the CoordConv channels """
+        num_frames = self.wm.obs_space.shape[0]
+        return o.unflatten(1, (num_frames, -1))[:, -1, self.decoder_channels]
 
     # Remember that we have B, F, C, H, W for our observation.
     def _optimize(self, o, stacked_a, stacked_e, next_r, next_term, next_o, it):
@@ -644,12 +652,22 @@ class ModWorldModelTrainer:
 
     def _optimize_decoder(self, o, y, it):
         autocast = self.autocast()
+        metrics = {}
         with autocast:
             dtype = torch.half if autocast._enabled else torch.float
             o = self.wm.preprocess(o, dtype=dtype)
-            recon = self.decoder(y)
-            loss = F.mse_loss(recon, o, reduction='none').sum([-3, -2, -1]).mean()
-            metrics = {'decoder_loss': loss}
+            t = self._get_viz_target(o)
+            recon = self.decoder(t.detach())
+            rgb_loss = F.mse_loss(recon[:, :3].float(), t[:, :3], reduction='none').sum([-3, -2, -1]).mean()
+            if self.decoder_channels == 4:
+                gray_loss = F.mse_loss(recon[:, 3:4].float(), t[:, 3:4], reduction='none').sum([-3, -2, -1]).mean() 
+                metrics['rgb_loss'] = rgb_loss
+                metrics['gray_loss'] = gray_loss
+                loss = rgb_loss + gray_loss
+                metrics['decoder_loss'] = loss
+            else:
+                loss = rgb_loss
+                metrics['decoder_loss'] = loss
         self.decoder_optim.step(loss, o.shape[0], it)
         return metrics
 
@@ -670,7 +688,7 @@ class ModWorldModelTrainer:
 
     @torch.no_grad()
     def evaluate(self, agent, seed):
-        """ Evaluation for the WM """
+        """ Evaluation for the WM: saccade decoder """
         if self.eval_mode != 'decoder':
             return {}
 
@@ -678,6 +696,15 @@ class ModWorldModelTrainer:
         metrics = {}
 
         eval_rng = np.random.Generator(np.random.PCG64(seed))
+
+        def viz_saccadic(x):
+            # View input frames (B, 3/4 Channels, H, W)
+            x = x.float().clamp(0.0, 1.0)
+            if x.shape[1] == 3:
+                return x
+            rgb = x[:, :3]
+            gray = x[:, 3:4].repeat(1, 3, 1, 1)
+            return torch.cat([rgb, gray], dim=-1)
 
         wm.eval()
         decoder.eval()
@@ -698,10 +725,10 @@ class ModWorldModelTrainer:
 
             num_frames = wm.obs_space.shape[0]
             o = wm.preprocess(o, dtype=ohat.dtype)
-            o, ohat = [x.unflatten(1, (num_frames, -1)) for x in (o, ohat)]
+            o_viz = self._get_viz_target(o)
 
             # Visualize reconstructions
-            img = torch.cat([utils.viz_obs(o), utils.viz_obs(ohat.clamp(0., 1.0))], 0)
+            img = torch.cat([viz_saccadic(o_viz), viz_saccadic(ohat)], 0)
             img = make_grid(img, nrow=num_obs * 2)
             img = (img.permute(1, 2, 0) * 255.).byte().cpu().numpy()
             metrics['recons'] = wandb.Image(img)
@@ -712,7 +739,7 @@ class ModWorldModelTrainer:
             ohat = ohat.unflatten(2, (num_frames, -1))
 
             # Make video
-            vid = utils.apply_seq(utils.viz_obs, ohat.clamp(0., 1.))
+            vid = utils.apply_seq(viz_saccadic, ohat)
             vid = [make_grid(vid[t], nrow=num_obs) for t in range(vid.shape[0])]
             vid.append(torch.zeros_like(vid[-1]))
             vid = torch.stack(vid, 0)
