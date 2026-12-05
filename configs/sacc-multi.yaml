@@ -118,12 +118,14 @@ trainer:
   wm_trainer:
     batch_size: 1024
 
-    augmentation: null
+    augmentation: 
+      - { type: random_shift, shift: 1 }
+      - { type: random_intensity, scale: 0.05 }
 
     repr_optim:
       type: adamw
       base_lr: 1.5e-4
-      end_lr: 1e-5
+      end_lr: 1.5e-4
       warmup_its: 5000
       betas: [ 0.9, 0.999 ]
       eps: 1e-8
@@ -133,11 +135,21 @@ trainer:
     trans_optim:
       type: adamw
       base_lr: 3e-4
-      end_lr: 1e-5
+      end_lr: 3e-4
       warmup_its: 5000
       betas: [ 0.9, 0.999 ]
       eps: 1e-8
       weight_decay: 0.001
+      clip: 500.0
+
+    ensemble_optim:
+      type: adamw
+      base_lr: 3e-4
+      end_lr: 1e-4
+      warmup_its: 2000
+      betas: [ 0.9, 0.999 ]
+      eps: 1e-8
+      weight_decay: 0.0
       clip: 500.0
 
     debug:
@@ -179,9 +191,12 @@ trainer:
     policy_trainer:
       reward_act: none
       return_norm: true
-      gamma: 0.997
+      gamma_extr: 0.997
+      gamma_intr: 0.950
       lmbda: 0.95
-      entropy_coef: 0.001
+      g_entropy_coef: 1e-3
+      e_entropy_coef: 1e-4
+      intr_coef: 0.35
       target_decay: 0.98
       target_returns: false
       target_coef: 1.0
@@ -189,8 +204,8 @@ trainer:
 
       actor_optimizer:
         type: adamw
-        base_lr: 1e-4
-        end_lr: 5e-5
+        base_lr: 2e-7
+        end_lr: 2e-7
         warmup_its: 0
         betas: [ 0.9, 0.999 ]
         eps: 1e-5
@@ -199,10 +214,11 @@ trainer:
 
       critic_optimizer:
         type: adamw
-        base_lr: 1e-4
-        end_lr: 5e-5
+        base_lr: 2e-7
+        end_lr: 2e-7
         warmup_its: 0
         betas: [ 0.9, 0.999 ]
         eps: 1e-5
         weight_decay: 0.0
         clip: 100.0
+
