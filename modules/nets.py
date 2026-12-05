@@ -304,10 +304,6 @@ class BatchedLayerNorm(nn.Module):
         normed = x * self.weight + self.bias
         return normed
 
-# Define accepted modules, including custom classes.
-_linear_modules = (nn.Linear, nn.Conv2d, nn.ConvTranspose2d)
-_norm_modules = (nn.BatchNorm1d, nn.BatchNorm2d, nn.LayerNorm, LayerNorm, nn.GroupNorm)
-
 class BatchedLinear(nn.Module):
     """ Batched Linear for ensemble model; can also use BatchedLayerNorm """
     def __init__(self, num_heads: int, in_dim: int, out_dim: int, device=None):
@@ -337,6 +333,10 @@ class BatchedLinear(nn.Module):
         if x.ndim == 2:
             x = x.unsqueeze(0).expand(self.num_heads, -1, -1)
         return torch.bmm(x, self.weight) + self.bias
+
+# Define accepted modules, including custom classes.
+_linear_modules = (nn.Linear, nn.Conv2d, nn.ConvTranspose2d, BatchedLinear)
+_norm_modules = (nn.BatchNorm1d, nn.BatchNorm2d, nn.LayerNorm, LayerNorm, nn.GroupNorm, BatchedLayerNorm)
 
 class BatchedEnsembleModule(nn.Module):
     """ Batched Ensemble of MLP networks which utilize both BatchedLinear/BatchedLayerNorm """
