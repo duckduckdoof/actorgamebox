@@ -604,7 +604,7 @@ class ModWorldModelTrainer:
     def _get_viz_target(self, o):
         """ Given a (RGB, (GRAY), (CCY, CCX)) observation, get the part without the CoordConv channels """
         num_frames = self.wm.obs_space.shape[0]
-        return o.unflatten(1, (num_frames, -1))[:, -1, self.decoder_channels]
+        return o.unflatten(1, (num_frames, -1))[:, -1, :self.decoder_channels]
 
     # Remember that we have B, F, C, H, W for our observation.
     def _optimize(self, o, stacked_a, stacked_e, next_r, next_term, next_o, it):
