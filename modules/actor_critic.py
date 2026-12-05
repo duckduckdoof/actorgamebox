@@ -401,7 +401,7 @@ class ModActorCriticTrainer:
 
             # advantage for the eye is extrinsic + intrinsic reward.
             adv_e = adv_extr + (self.intr_coef * adv_intr)
-            reinf_g_loss, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_intr, seq_mask)
+            reinf_g_loss, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
 
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
             actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
