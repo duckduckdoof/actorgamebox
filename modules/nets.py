@@ -296,8 +296,8 @@ class BatchedLayerNorm(nn.Module):
         self.eps = eps
         factory_kwargs = {"device": device}
 
-        self.weight = nn.Parameter(torch.ones(num_heads, 1, dim), factory_kwargs=factory_kwargs)
-        self.bias = nn.Parameter(torch.zeros(num_heads, 1, dim), factory_kwargs=factory_kwargs)
+        self.weight = nn.Parameter(torch.ones((num_heads, 1, dim), **factory_kwargs))
+        self.bias = nn.Parameter(torch.zeros((num_heads, 1, dim), **factory_kwargs))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.layer_norm(x, (self.dim,), eps=self.eps)
@@ -314,8 +314,8 @@ class BatchedLinear(nn.Module):
         super().__init__()
         self.num_heads = num_heads
         factory_kwargs = {"device": device}
-        self.weight = nn.Parameter(torch.empty(num_heads, in_dim, out_dim), factory_kwargs=factory_kwargs)
-        self.bias = nn.Parameter(torch.empty(num_heads, 1, out_dim), factory_kwargs=factory_kwargs)
+        self.weight = nn.Parameter(torch.empty((num_heads, in_dim, out_dim), **factory_kwargs))
+        self.bias = nn.Parameter(torch.empty((num_heads, 1, out_dim), **factory_kwargs))
         self.reset_parameters()
 
     def reset_parameters(self):

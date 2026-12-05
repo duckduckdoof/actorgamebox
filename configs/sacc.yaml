@@ -189,7 +189,7 @@ trainer:
     policy_trainer:
       reward_act: none
       return_norm: true
-      # We are going to need to change these for the new dual-head AC
+
       gamma_extr: 0.997
       gamma_intr: 0.997
 
