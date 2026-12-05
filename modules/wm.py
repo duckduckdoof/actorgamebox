@@ -577,7 +577,7 @@ class ModWorldModelTrainer:
 
         self.repr_optim = nets.Optimizer(nn.ModuleList(wm.representation_modules()), **repr_optim, total_its=total_its, autocast=autocast)
         self.trans_optim = nets.Optimizer(nn.ModuleList(wm.transition_modules()), **trans_optim, total_its=total_its, autocast=autocast)
-        self.ensemble_optim = nets.Optimizer(nn.ModuleList(wm.ensemble_modules()), **ensemble_optim, total_its=total_its)
+        self.ensemble_optim = nets.Optimizer(nn.ModuleList(wm.ensemble_modules()), **ensemble_optim, total_its=total_its, autocast=autocast)
 
         self.init_steps = init_steps
         self.eval_mode = eval_mode
