@@ -723,7 +723,6 @@ class ModWorldModelTrainer:
             y = wm.encode(o)
             ohat = decoder(y)
 
-            num_frames = wm.obs_space.shape[0]
             o = wm.preprocess(o, dtype=ohat.dtype)
             o_viz = self._get_viz_target(o)
 
@@ -736,7 +735,6 @@ class ModWorldModelTrainer:
             ys = wm.imagine(agent, self.dream_horizon, y, cont_mask)[0]
             ys = torch.stack(ys, 0)
             ohat = utils.apply_seq(decoder, ys)
-            ohat = ohat.unflatten(2, (num_frames, -1))
 
             # Make video
             vid = utils.apply_seq(viz_saccadic, ohat)
