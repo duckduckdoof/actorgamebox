@@ -140,6 +140,16 @@ trainer:
       weight_decay: 0.001
       clip: 500.0
 
+    ensemble_optim:
+      type: adamw
+      base_lr: 3e-4
+      end_lr: 1e-5
+      warmup_its: 5000
+      betas: [ 0.9, 0.999 ]
+      eps: 1e-8
+      weight_decay: 0.001
+      clip: 500.0
+
     debug:
       dream_horizon: 30
       # DreamerV3 decoder
@@ -180,9 +190,16 @@ trainer:
       reward_act: none
       return_norm: true
       # We are going to need to change these for the new dual-head AC
-      gamma: 0.997
+      gamma_extr: 0.997
+      gamma_intr: 0.997
+
       lmbda: 0.95
-      entropy_coef: 0.001
+
+      g_entropy_coef: 0.001
+      e_entropy_coef: 0.001
+
+      intr_coef: 0.5
+
       target_decay: 0.98
       target_returns: false
       target_coef: 1.0

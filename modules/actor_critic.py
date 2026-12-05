@@ -355,7 +355,7 @@ class ModActorCriticTrainer:
     """ Trainer for AC """
 
     def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
-                gamma_extr, gamma_intr, lmbda, g_entropy_coef, e_entropy_coef, 
+                gamma_extr, gamma_intr, lmbda, g_entropy_coef, e_entropy_coef, intr_coef,
                 target_decay, target_returns, target_coef, target_every,
                 *, total_its, rng, autocast, compile_):
 
@@ -372,6 +372,7 @@ class ModActorCriticTrainer:
         self.lmbda = lmbda
         self.g_entropy_coef = g_entropy_coef
         self.e_entropy_coef = e_entropy_coef
+        self.intr_coef = intr_coef
 
         if target_decay < 1 and target_every > 0:
             self.has_target = True
@@ -397,6 +398,9 @@ class ModActorCriticTrainer:
         with self.autocast():
             actor_stats = actor.get_stats(x, full_precision=True)
             entr_g_loss, entr_e_loss = actor.entropy_loss(actor_stats, seq_mask)
+
+            # advantage for the eye is extrinsic + intrinsic reward.
+            adv_e = adv_extr + (self.intr_coef * adv_intr)
             reinf_g_loss, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_intr, seq_mask)
 
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
@@ -480,7 +484,7 @@ class ModActorCriticTrainer:
 
             rets_extr = utils.lamdba_return(self.reward_act(next_rs_extr), next_vs_extr, next_gammas_extr, self.lmbda)
             # intrinsic rewards may need to be further normalized.
-            rets_intr = utils.lamdba_return(self.reward_act(next_rs_intr), next_vs_intr, next_gammas_intr, self.lmbda)
+            rets_intr = utils.lamdba_return(next_rs_intr, next_vs_intr, next_gammas_intr, self.lmbda)
 
             if return_norm_extr is not None:  
                 # We might need to only get the returns which fit in the episode.
@@ -495,19 +499,22 @@ class ModActorCriticTrainer:
                 adv_intr = rets_intr - baselines_intr
 
             x, a, e, ret_e, ret_i, adv_e, adv_i, seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr,  adv_extr, adv_intr, seq_masks)]
+
+            # This is an edge case since we usually run has_target, but oh well.
+            target_v_extr, target_v_intr = None, None
             if self.has_target:
                 target_v_extr = utils.flatten_seq(target_vs_extr)
                 target_v_intr = utils.flatten_seq(target_vs_intr)
 
             batch_metrics = {
-                'extrinsic_rewards': next_rs_extr.mean(),
-                'intrinsic_rewards': next_rs_intr.mean(),
-                'extrinsic_values': vs_extr.mean(),
-                'intrinsic_values': vs_intr.mean(),
-                'extrinsic_advantages': adv_extr.mean(),
-                'intrinsic_advantages': adv_intr.mean(),
-                'extrinsic_returns': rets_extr.mean(),
-                'intrinsic_returns': rets_intr.mean(),
+                'extrinsic_rewards': seq_masks.mean(next_rs_extr),
+                'intrinsic_rewards': seq_masks.mean(next_rs_intr),
+                'extrinsic_values': seq_masks.mean(baselines_extr),
+                'intrinsic_values': seq_masks.mean(baselines_intr),
+                'extrinsic_advantages': seq_masks.mean(adv_extr),
+                'intrinsic_advantages': seq_masks.mean(adv_intr),
+                'extrinsic_returns': seq_masks.mean(rets_extr),
+                'intrinsic_returns': seq_masks.mean(rets_intr),
                 'terminals': next_terms.float().mean()
             }
 

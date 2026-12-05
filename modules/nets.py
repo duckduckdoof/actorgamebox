@@ -358,22 +358,34 @@ class BatchedEnsembleModule(nn.Module):
         # Given hidden state y and a=[game, eye] action stacks (=4)
         return self.nets(inp)
 
-    def loss(self, y, a, y_next, mask, bootstrap_prob=0.8):
+    def loss(self, y, flat_a, flat_e, y_next, mask, bootstrap_prob=0.8):
         # We need to compare the ensemble predictions of y with actual y or imagined y.
         # We stop gradients for y, a, y_next
-        preds = self.forward(y.detach(), a.detach())
+        inp = torch.cat([y, flat_a, flat_e], dim=-1)
+        preds = self.forward(inp)
         target = y_next.detach().unsqueeze(0)
 
-        mse = (preds - target).pow(2).mean(dim=-1)
+        mse = (preds.float() - target.float()).pow(2).mean(dim=-1)
 
         # Apply mask to episodes across all heads in ensemble
-        bootstrap_mask = (torch.rand_like(mse) > bootstrap_prob).to(mse.dtype)
-        mask = bootstrap_mask * mask.unsqueeze(0).to(mse.dtype)
-        return (mse * mask).sum() / mask.sum().clamp(min=1.0)
+        bootstrap_mask = (torch.rand_like(mse) < bootstrap_prob).to(mse.dtype)
+        valid_mask = mask.reshape(1, -1).to(mse.dtype)
+        mask = bootstrap_mask * valid_mask
+        mse = (mse * mask).sum() / mask.sum().clamp(min=1.0)
+
+        with torch.no_grad():
+            metrics = {
+                'ensemble_y_mse': mse.detach(),
+                'ensemble_y_var': preds.float().var(dim=0, unbiased=True).mean().detach(),
+                'ensemble_y_delta_mse': F.mse_loss(y.float(), y_next.float()),
+                'ensemble_y_norm': (torch.linalg.vector_norm(y, dim=-1).mean() +
+                    torch.linalg.vector_norm(y_next, dim=-1).mean()) / 2,
+            }
+        return mse, metrics
 
     def intrinsic_reward(self, inp):
         preds = self.forward(inp)
-        return preds.var(dim=0, unbiased=True).mean(dim=-1)
+        return preds.float().var(dim=0, unbiased=True).mean(dim=-1)
 
 
 class RandomIntensity(nn.Module):

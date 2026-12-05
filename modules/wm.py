@@ -407,6 +407,9 @@ class ModWorldModel(nn.Module):
     def transition_modules(self):
         return (self.trans_predictor,)
 
+    def ensemble_modules(self):
+        return (self.ensemble_predictor,)
+
     @torch.no_grad()
     def preprocess(self, o, dtype=None):
         if dtype is None:
@@ -465,11 +468,14 @@ class ModWorldModel(nn.Module):
             # Skip connection residuals
             next_y = y + self.trans_predictor(inp)
 
+            # Ensemble prediction rewards for intrinsic reward
+            ensemble_rs = self.ensemble_predictor.intrinsic_reward(inp)
+
             inp = torch.cat([y, flat_a, flat_e, next_y], -1)
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
-            history.append([y, a, stacked_a, e, stacked_e, next_y, next_r, next_term])
+            history.append([y, a, stacked_a, e, stacked_e, next_y, next_r, ensemble_rs, next_term])
 
             next_cont_mask = utils.get_mask(1 - next_term.float())
             y = next_cont_mask.apply(next_y)
@@ -557,7 +563,7 @@ class ModWorldModel(nn.Module):
 
 class ModWorldModelTrainer:
 
-    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim,
+    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim, ensemble_optim, 
                 debug, init_steps, eval_mode, total_its, rng, *, autocast, compile_):
 
         if eval_mode not in ('none', 'decoder'):
@@ -571,6 +577,7 @@ class ModWorldModelTrainer:
 
         self.repr_optim = nets.Optimizer(nn.ModuleList(wm.representation_modules()), **repr_optim, total_its=total_its, autocast=autocast)
         self.trans_optim = nets.Optimizer(nn.ModuleList(wm.transition_modules()), **trans_optim, total_its=total_its, autocast=autocast)
+        self.ensemble_optim = nets.Optimizer(nn.ModuleList(wm.ensemble_modules()), **ensemble_optim, total_its=total_its)
 
         self.init_steps = init_steps
         self.eval_mode = eval_mode
@@ -595,6 +602,7 @@ class ModWorldModelTrainer:
     def _optimize(self, o, stacked_a, stacked_e, next_r, next_term, next_o, it):
         wm = self.wm
 
+        # Representation loss
         autocast = self.autocast()
         with autocast:
             with torch.no_grad():
@@ -612,7 +620,7 @@ class ModWorldModelTrainer:
 
             repr_loss, repr_loss_metrics, yt, next_yt = wm.representation_loss(ot, next_ot, flat_a, flat_e, next_r, next_term)
 
-        # Representation loss
+        # Transition + Ensemble loss
         with self.autocast():
             if isinstance(self.augmentation, nn.Identity):
                 y = yt.detach()
@@ -623,12 +631,15 @@ class ModWorldModelTrainer:
                     y = wm.encoder(o)
                     next_y = wm.encoder(next_o)
 
+            cont_mask = (1 - next_term.float()).reshape(-1)
+            ensemble_loss, ensemble_metrics = wm.ensemble_predictor.loss(y.detach(), flat_a, flat_e, next_y, cont_mask)
             trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
 
         # Optimize WM
         self.repr_optim.step(repr_loss, self.batch_size, it)
         self.trans_optim.step(trans_loss, self.batch_size, it)
-        metrics = {**repr_loss_metrics, **trans_loss_metrics}
+        self.ensemble_optim.step(ensemble_loss, self.batch_size, it)
+        metrics = {**repr_loss_metrics, **trans_loss_metrics, **ensemble_metrics}
         return metrics, y
 
     def _optimize_decoder(self, o, y, it):
