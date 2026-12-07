@@ -194,8 +194,8 @@ trainer:
       gamma_extr: 0.997
       gamma_intr: 0.950
       lmbda: 0.95
-      g_entropy_coef: 1e-3
-      e_entropy_coef: 1e-4
+      g_entropy_coef: 5e-3
+      e_entropy_coef: 5e-3
       intr_coef: 0.35
       target_decay: 0.98
       target_returns: false

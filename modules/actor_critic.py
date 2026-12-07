@@ -362,7 +362,7 @@ class ModActorCriticTrainer:
         self.policy = policy
         self.reward_act = nets.activation(reward_act)
         self.return_norm_extr = ReturnNorm(device=utils.device(policy) if return_norm else None)
-        self.return_norm_intr = ReturnNorm(device=utils.device(policy) if return_norm else None)
+        self.return_norm_intr = ReturnNorm(maximum=1000, device=utils.device(policy) if return_norm else None)
 
         self.actor_optim = nets.Optimizer(policy.actor, **actor_optimizer, total_its=total_its, autocast=autocast)
         self.critic_optim = nets.Optimizer(policy.critic, **critic_optimizer, total_its=total_its, autocast=autocast)
