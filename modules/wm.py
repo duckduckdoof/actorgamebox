@@ -545,6 +545,7 @@ class ModWorldModel(nn.Module):
 
         metrics = {
             'transition_loss': trans_loss,
+            'y_std': y.detach().float().std(dim=0).mean(),
             'y_mse': F.mse_loss(y, next_y),
             'y_norm': (torch.linalg.vector_norm(y, dim=-1).mean() +
                 torch.linalg.vector_norm(next_y, dim=-1).mean()) / 2,
