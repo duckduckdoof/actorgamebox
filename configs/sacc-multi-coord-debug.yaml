@@ -106,7 +106,7 @@ policy:
     high: 20
 
 trainer:
-  env_steps: 20000
+  env_steps: 80000
   init_steps: 5000
   env_eps: 0.01
   env_temp: 1.0
@@ -195,7 +195,7 @@ trainer:
       gamma_intr: 0.950
       lmbda: 0.95
       g_entropy_coef: 2e-3
-      e_entropy_coef: 8e-3
+      e_entropy_coef: 2e-2
       intr_coef: 0.0
       target_decay: 0.98
       target_returns: false
@@ -204,8 +204,6 @@ trainer:
 
       actor_optimizer:
         type: adamw
-        # NOTE: this may need to be scaled down to 2e-6, since there
-        # may be an error in the SGF paper.
         base_lr: 2e-7
         end_lr: 2e-7
         warmup_its: 0

@@ -404,7 +404,11 @@ class ModActorCriticTrainer:
             reinf_g_loss, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
 
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
-            actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
+
+            if it <= 25000:
+                actor_e_loss = torch.zeros_like(reinf_e_loss)
+            else:
+                actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
 
             metrics = {
                 'game_reinforce_loss': reinf_g_loss,
