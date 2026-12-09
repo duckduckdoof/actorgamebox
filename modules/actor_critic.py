@@ -362,7 +362,7 @@ class ModActorCriticTrainer:
         self.policy = policy
         self.reward_act = nets.activation(reward_act)
         self.return_norm_extr = ReturnNorm(device=utils.device(policy) if return_norm else None)
-        self.return_norm_intr = ReturnNorm(maximum=1000, device=utils.device(policy) if return_norm else None)
+        self.return_norm_intr = ReturnNorm(maximum=10, device=utils.device(policy) if return_norm else None)
 
         self.actor_optim = nets.Optimizer(policy.actor, **actor_optimizer, total_its=total_its, autocast=autocast)
         self.critic_optim = nets.Optimizer(policy.critic, **critic_optimizer, total_its=total_its, autocast=autocast)
@@ -495,8 +495,12 @@ class ModActorCriticTrainer:
             next_gammas_extr = next_masks.values * self.gamma_extr
             next_gammas_intr = next_masks.values * self.gamma_intr
 
-            rets_extr = utils.lamdba_return(self.reward_act(next_rs_extr), next_vs_extr, next_gammas_extr, self.lmbda)
-
+            rets_extr = utils.lamdba_return(
+                self.reward_act(next_rs_extr), 
+                next_vs_extr, 
+                next_gammas_extr, 
+                self.lmbda
+            )
             # SHORT HORIZON EYE UPDATES
             sh = 5
             rets_extr_e = utils.lamdba_return(
@@ -505,8 +509,20 @@ class ModActorCriticTrainer:
                 next_gammas_extr[:sh], 
                 self.lmbda
             )
-            # intrinsic rewards may need to be further normalized.
-            rets_intr = utils.lamdba_return(next_rs_intr, next_vs_intr, next_gammas_intr, self.lmbda)
+
+            rets_intr = utils.lamdba_return(
+                next_rs_intr, 
+                next_vs_intr, 
+                next_gammas_intr, 
+                self.lmbda
+            )
+            # SHORT HORIZON EYE UPDATES
+            rets_intr_e = utils.lamdba_return(
+                next_rs_intr[:sh],
+                next_vs_intr[:sh],
+                next_gammas_intr[:sh],
+                self.lmbda
+            )
 
             if return_norm_extr is not None:  
                 # We might need to only get the returns which fit in the episode.
@@ -520,18 +536,24 @@ class ModActorCriticTrainer:
             if return_norm_intr is not None:
                 return_norm_intr.update(seq_masks.select(rets_intr))
                 adv_intr = return_norm_intr(rets_intr) - return_norm_intr(baselines_intr)
+                adv_intr_e_short = return_norm_intr(rets_intr_e) - return_norm_intr(baselines_intr[:sh])
             else:
                 adv_intr = rets_intr - baselines_intr
+                adv_intr_e_short = rets_intr_e - baselines_intr[:sh]
 
             # Pad back the adv_extr_e_short so we match original dimensions
             adv_extr_e = torch.zeros_like(adv_extr)
-            adv_extr_e[:sh] = adv_extr_e_short
+            adv_extr_e[sh:] = adv_extr_e_short
+
+            adv_intr_e = torch.zeros_like(adv_intr)
+            adv_intr_e[sh:] = adv_intr_e_short
 
             eye_mask_vals = seq_masks.values.clone()
             eye_mask_vals[:sh] = 0
             eye_seq_masks = utils.get_mask(eye_mask_vals)
 
-            x, a, e, ret_e, ret_i, adv_e, adv_e_e, adv_i, seq_mask, e_seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr,  adv_extr, adv_extr_e, adv_intr, seq_masks, eye_seq_masks)]
+            # We now pass adv_intr_e, instead of adv_intr to the eye so we don't hallucinate on too many imagined steps.
+            x, a, e, ret_e, ret_i, adv_e, adv_e_e, adv_i, seq_mask, e_seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr,  adv_extr, adv_extr_e, adv_intr_e, seq_masks, eye_seq_masks)]
 
             # This is an edge case since we usually run has_target, but oh well.
             target_v_extr, target_v_intr = None, None
