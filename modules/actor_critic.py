@@ -391,17 +391,26 @@ class ModActorCriticTrainer:
 
         self._optimize = compile_(self._optimize)
 
-    def _optimize(self, x, a, e, target_v_extr, target_v_intr, ret_extr, ret_intr, adv_extr, adv_intr, seq_mask, it):
+    def _optimize(
+            self, 
+            x, a, e, 
+            target_v_extr, target_v_intr, 
+            ret_extr, ret_intr, 
+            adv_extr, adv_extr_e, adv_intr, 
+            seq_mask, e_seq_mask, it
+        ):
         actor, critic = self.policy.actor, self.policy.critic
 
         # Actor loss train
         with self.autocast():
             actor_stats = actor.get_stats(x, full_precision=True)
-            entr_g_loss, entr_e_loss = actor.entropy_loss(actor_stats, seq_mask)
+            entr_g_loss, _ = actor.entropy_loss(actor_stats, seq_mask)
+            _, entr_e_loss = actor.entropy_loss(actor_stats, e_seq_mask)
 
             # advantage for the eye is extrinsic + intrinsic reward.
-            adv_e = adv_extr + (self.intr_coef * adv_intr)
-            reinf_g_loss, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
+            adv_e = adv_extr_e + (self.intr_coef * adv_intr)
+            reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
+            _, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, e_seq_mask)
 
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
 
@@ -487,6 +496,15 @@ class ModActorCriticTrainer:
             next_gammas_intr = next_masks.values * self.gamma_intr
 
             rets_extr = utils.lamdba_return(self.reward_act(next_rs_extr), next_vs_extr, next_gammas_extr, self.lmbda)
+
+            # SHORT HORIZON EYE UPDATES
+            sh = 5
+            rets_extr_e = utils.lamdba_return(
+                self.reward_act(next_rs_extr[:sh]), 
+                next_vs_extr[:sh], 
+                next_gammas_extr[:sh], 
+                self.lmbda
+            )
             # intrinsic rewards may need to be further normalized.
             rets_intr = utils.lamdba_return(next_rs_intr, next_vs_intr, next_gammas_intr, self.lmbda)
 
@@ -494,15 +512,26 @@ class ModActorCriticTrainer:
                 # We might need to only get the returns which fit in the episode.
                 return_norm_extr.update(seq_masks.select(rets_extr))
                 adv_extr = return_norm_extr(rets_extr) - return_norm_extr(baselines_extr)
+                adv_extr_e_short = return_norm_extr(rets_extr_e) - return_norm_extr(baselines_extr[:sh])
             else:
                 adv_extr = rets_extr - baselines_extr
+                adv_extr_e_short = rets_extr_e - baselines_extr[:sh]
+
             if return_norm_intr is not None:
                 return_norm_intr.update(seq_masks.select(rets_intr))
                 adv_intr = return_norm_intr(rets_intr) - return_norm_intr(baselines_intr)
             else:
                 adv_intr = rets_intr - baselines_intr
 
-            x, a, e, ret_e, ret_i, adv_e, adv_i, seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr,  adv_extr, adv_intr, seq_masks)]
+            # Pad back the adv_extr_e_short so we match original dimensions
+            adv_extr_e = torch.zeros_like(adv_extr)
+            adv_extr_e[:sh] = adv_extr_e_short
+
+            eye_mask_vals = seq_masks.values.clone()
+            eye_mask_vals[:sh] = 0
+            eye_seq_masks = utils.get_mask(eye_mask_vals)
+
+            x, a, e, ret_e, ret_i, adv_e, adv_e_e, adv_i, seq_mask, e_seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr,  adv_extr, adv_extr_e, adv_intr, seq_masks, eye_seq_masks)]
 
             # This is an edge case since we usually run has_target, but oh well.
             target_v_extr, target_v_intr = None, None
@@ -519,11 +548,22 @@ class ModActorCriticTrainer:
                 'intrinsic_advantages': seq_masks.mean(adv_intr),
                 'extrinsic_returns': seq_masks.mean(rets_extr),
                 'intrinsic_returns': seq_masks.mean(rets_intr),
-                'terminals': next_terms.float().mean()
+                'terminals': next_terms.float().mean(),
+                'imag_rew_t0': next_rs_extr[0].mean(),        # Step-1 prediction (catches real-state bias)
+                'imag_rew_mid': next_rs_extr[len(next_rs_extr) // 2].mean(),
+                'imag_rew_end': next_rs_extr[-1].mean(),      # Final horizon step (catches late drift)
+                'imag_rew_max': seq_masks.select(next_rs_extr).max(),           # Catches isolated reward-pocket spikes
             }
 
         policy.train()
-        metrics = self._optimize(x, a, e, target_v_extr, target_v_intr, ret_e, ret_i, adv_e, adv_i, seq_mask, it)
+        metrics = self._optimize(
+            x, a, e, 
+            target_v_extr, target_v_intr, 
+            ret_e, ret_i, 
+            adv_e, adv_e_e, adv_i, 
+            seq_mask, e_seq_mask, 
+            it
+        )
 
         if self.has_target:
             while (it - self._target_it) >= self.target_every:
