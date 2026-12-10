@@ -568,6 +568,7 @@ class ModActorCriticTrainer:
                 'intrinsic_values': seq_masks.mean(baselines_intr),
                 'extrinsic_advantages': seq_masks.mean(adv_extr),
                 'intrinsic_advantages': seq_masks.mean(adv_intr),
+                'intrinsic_advantages_eye_std': eye_seq_masks.select(adv_intr_e).std(),
                 'extrinsic_returns': seq_masks.mean(rets_extr),
                 'intrinsic_returns': seq_masks.mean(rets_intr),
                 'terminals': next_terms.float().mean(),
