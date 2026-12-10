@@ -414,7 +414,8 @@ class ModActorCriticTrainer:
 
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
 
-            if it <= 25000:
+            # Play with this limit, to take advantage of the eye exploration (but not too much).
+            if it <= 10000:
                 actor_e_loss = torch.zeros_like(reinf_e_loss)
             else:
                 actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
@@ -543,13 +544,13 @@ class ModActorCriticTrainer:
 
             # Pad back the adv_extr_e_short so we match original dimensions
             adv_extr_e = torch.zeros_like(adv_extr)
-            adv_extr_e[sh:] = adv_extr_e_short
+            adv_extr_e[:sh] = adv_extr_e_short
 
             adv_intr_e = torch.zeros_like(adv_intr)
-            adv_intr_e[sh:] = adv_intr_e_short
+            adv_intr_e[:sh] = adv_intr_e_short
 
             eye_mask_vals = seq_masks.values.clone()
-            eye_mask_vals[:sh] = 0
+            eye_mask_vals[sh:] = 0
             eye_seq_masks = utils.get_mask(eye_mask_vals)
 
             # We now pass adv_intr_e, instead of adv_intr to the eye so we don't hallucinate on too many imagined steps.
