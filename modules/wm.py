@@ -459,8 +459,15 @@ class ModWorldModel(nn.Module):
         cont_mask = start_cont_mask
         history = []
 
+        # This needs to be parallel with sh in AC
+        # We don't want to pollute the values with eye actions we intend to ignore past a certain horizon point.
+        sh = 5
         for t in range(horizon):
             a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y)
+            if t >= sh:
+                e = torch.zeros_like(e)
+                stacked_e = torch.zeros_like(stacked_e)
+
             flat_a = self.flatten_actions(stacked_a, dtype=y.dtype)
             flat_e = self.flatten_eye(stacked_e, dtype=y.dtype)
             inp = torch.cat([y, flat_a, flat_e], -1)

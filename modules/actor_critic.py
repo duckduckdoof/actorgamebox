@@ -415,7 +415,7 @@ class ModActorCriticTrainer:
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
 
             # Play with this limit, to take advantage of the eye exploration (but not too much).
-            if it <= 10000:
+            if it <= 30000:
                 actor_e_loss = torch.zeros_like(reinf_e_loss)
             else:
                 actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
