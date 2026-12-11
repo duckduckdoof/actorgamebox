@@ -408,14 +408,14 @@ class ModActorCriticTrainer:
             _, entr_e_loss = actor.entropy_loss(actor_stats, e_seq_mask)
 
             # advantage for the eye is extrinsic + intrinsic reward.
-            adv_e = adv_extr_e + (self.intr_coef * adv_intr)
+            adv_e = (0.0 * adv_extr_e) + (self.intr_coef * adv_intr)
             reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
             _, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, e_seq_mask)
 
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
 
             # Play with this limit, to take advantage of the eye exploration (but not too much).
-            if it <= 30000:
+            if it <= 10000:
                 actor_e_loss = torch.zeros_like(reinf_e_loss)
             else:
                 actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss

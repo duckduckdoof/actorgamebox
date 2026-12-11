@@ -387,6 +387,9 @@ class ModWorldModel(nn.Module):
         self.o_dim = o_dim
         self.y_dim = y_dim
         self.z_dim = z_dim
+        self.a_dim = a_dim
+        self.g_dim = g_dim
+        self.e_dim = e_dim
 
         self.encoder = compile_(nn.Sequential(*nets.cnn(o_dim, o_res, y_dim, **encoder, memory_format=torch.channels_last, device=device)))
         self.projector = compile_(nets.VectorMLP(y_dim, z_dim, **projector, device=device))
@@ -451,6 +454,21 @@ class ModWorldModel(nn.Module):
         y = self.encoder(o)
         return y
 
+    def _idm_rs(self, y, next_y, stacked_a, stacked_e):
+        # Compute the idyn rewards, from idyn - action prior estimates
+        a_t = stacked_a[:, -1].long()
+        e_t = stacked_e[:, -1].long()
+        e_t_onehot = F.one_hot(e_t, num_classes=self.e_dim).to(y.dtype)
+
+        idyn_inp = torch.cat([y, next_y, e_t_onehot], dim=-1)
+
+        idyn_logp = F.log_softmax(self.idyn_predictor(idyn_inp).float(), dim=-1)
+        ap_logp = F.log_softmax(self.action_prior(y).float(), dim=-1)
+
+        idx = a_t.unsqueeze(-1)
+        r_idm = idyn_logp.gather(-1, idx).squeeze(-1) - ap_logp.gather(-1, idx).squeeze(-1)
+        return r_idm.clamp(min=0.0, max=math.log(self.g_dim))
+
     @torch.no_grad()
     def imagine(self, agent, horizon, start_y, start_cont_mask=None):
         assert not self.training
@@ -479,13 +497,13 @@ class ModWorldModel(nn.Module):
             next_y = y + self.trans_predictor(inp)
 
             # Ensemble prediction rewards for intrinsic reward
-            ensemble_rs = self.ensemble_predictor.intrinsic_reward(inp)
+            idm_rs = self._idm_rs(y, next_y, stacked_a, stacked_e)
 
             inp = torch.cat([y, flat_a, flat_e, next_y], -1)
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
-            history.append([y, a, stacked_a, e, stacked_e, next_y, next_r, ensemble_rs, next_term])
+            history.append([y, a, stacked_a, e, stacked_e, next_y, next_r, idm_rs, next_term])
 
             next_cont_mask = utils.get_mask(1 - next_term.float())
             y = next_cont_mask.apply(next_y)
@@ -641,6 +659,24 @@ class ModWorldModelTrainer:
                     next_y = wm.encoder(next_o)
 
             trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
+
+            # Add idyn+action prediction training
+            a_t = stacked_a[:, -1].long()
+            e_t_onehot = F.one_hot(stacked_e[:, -1].long(), num_classes=wm.e_dim).to(y.dtype)
+
+            idyn_logits = wm.idyn_predictor(torch.cat([y, next_y, e_t_onehot], dim=-1))
+            prior_logits = wm.action_prior(y)
+
+            idyn_mask = utils.get_mask(~next_term.bool().squeeze(-1))
+            idyn_loss = wm.idyn_predictor.loss(idyn_logits, a_t, mask=idyn_mask)
+            prior_loss = wm.action_prior.loss(prior_logits, a_t, mask=idyn_mask)
+
+            trans_loss = trans_loss + idyn_loss + prior_loss
+            trans_loss_metrics.update({
+                'idyn_loss': idyn_loss.detach(),
+                'prior_loss': prior_loss.detach(),
+                'idyn_info_gain': (prior_loss - idyn_loss).detach()
+            })
 
         # Optimize WM
         self.repr_optim.step(repr_loss, self.batch_size, it)
