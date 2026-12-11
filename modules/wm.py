@@ -401,7 +401,7 @@ class ModWorldModel(nn.Module):
         # These predictors are for inverse dynamics
         # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
         self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + self.single_e_dim, self.single_g_dim, **idyn_predictor, device=device))
-        self.action_prior = compile_(nets.VectorMLP(y_dim, self.single_g_dim, **idyn_predictor, device=device))
+        # self.action_prior = compile_(nets.VectorMLP(y_dim, self.single_g_dim, **idyn_predictor, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef
@@ -414,7 +414,7 @@ class ModWorldModel(nn.Module):
         return (self.encoder, self.projector, self.predictor, self.rew_predictor, self.term_predictor)
 
     def transition_modules(self):
-        return (self.trans_predictor, self.idyn_predictor, self.action_prior)
+        return (self.trans_predictor, self.idyn_predictor)
 
     @torch.no_grad()
     def preprocess(self, o, dtype=None):
@@ -454,7 +454,7 @@ class ModWorldModel(nn.Module):
         y = self.encoder(o)
         return y
 
-    def _idm_rs(self, y, next_y, stacked_a, stacked_e):
+    def _idm_rs(self, y, next_y, stacked_a, stacked_e, g_log_probs):
         # Compute the idyn rewards, from idyn - action prior estimates
         a_t = stacked_a[:, -1].long()
         e_t = stacked_e[:, -1].long()
@@ -463,7 +463,7 @@ class ModWorldModel(nn.Module):
         idyn_inp = torch.cat([y, next_y, e_t_onehot], dim=-1)
 
         idyn_logp = F.log_softmax(self.idyn_predictor(idyn_inp).float(), dim=-1)
-        ap_logp = F.log_softmax(self.action_prior(y).float(), dim=-1)
+        ap_logp = g_log_probs.detach().float()
 
         idx = a_t.unsqueeze(-1)
         r_idm = idyn_logp.gather(-1, idx).squeeze(-1) - ap_logp.gather(-1, idx).squeeze(-1)
@@ -497,7 +497,8 @@ class ModWorldModel(nn.Module):
             next_y = y + self.trans_predictor(inp)
 
             # Ensemble prediction rewards for intrinsic reward
-            idm_rs = self._idm_rs(y, next_y, stacked_a, stacked_e)
+            g_log_probs, _, _, _ = agent.policy.get_stats(y)
+            idm_rs = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
 
             inp = torch.cat([y, flat_a, flat_e, next_y], -1)
             next_r = self.rew_predictor(inp)
