@@ -373,11 +373,9 @@ class ModWorldModel(nn.Module):
         self.obs_space = obs_space
         self.stack_act_space = stack_act_space
         flat_stack_act_space = gym.spaces.flatten_space(stack_act_space)
-        print(f"flat stack act space: {flat_stack_act_space}")
 
         self.stack_eye_space = stack_eye_space
         flat_stack_eye_space = gym.spaces.flatten_space(stack_eye_space)
-        print(f"flat stack eye space: {flat_stack_eye_space}")
 
         num_frames, h, _, c = obs_space.shape
         o_dim = num_frames * c
@@ -390,8 +388,8 @@ class ModWorldModel(nn.Module):
         self.y_dim = y_dim
         self.z_dim = z_dim
         self.a_dim = a_dim
-        self.g_dim = g_dim
-        self.e_dim = e_dim
+        self.single_g_dim = g_dim // stack_act_space
+        self.single_e_dim = e_dim // stack_eye_space
 
         self.encoder = compile_(nn.Sequential(*nets.cnn(o_dim, o_res, y_dim, **encoder, memory_format=torch.channels_last, device=device)))
         self.projector = compile_(nets.VectorMLP(y_dim, z_dim, **projector, device=device))
@@ -402,8 +400,8 @@ class ModWorldModel(nn.Module):
 
         # These predictors are for inverse dynamics
         # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
-        self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + e_dim, g_dim, **idyn_predictor, device=device))
-        self.action_prior = compile_(nets.VectorMLP(y_dim, g_dim, **idyn_predictor, device=device))
+        self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + self.single_e_dim, self.single_g_dim, **idyn_predictor, device=device))
+        self.action_prior = compile_(nets.VectorMLP(y_dim, self.single_g_dim, **idyn_predictor, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef
@@ -460,7 +458,7 @@ class ModWorldModel(nn.Module):
         # Compute the idyn rewards, from idyn - action prior estimates
         a_t = stacked_a[:, -1].long()
         e_t = stacked_e[:, -1].long()
-        e_t_onehot = F.one_hot(e_t, num_classes=self.e_dim).to(y.dtype)
+        e_t_onehot = F.one_hot(e_t, num_classes=self.single_e_dim).to(y.dtype)
 
         idyn_inp = torch.cat([y, next_y, e_t_onehot], dim=-1)
 
@@ -664,7 +662,7 @@ class ModWorldModelTrainer:
 
             # Add idyn+action prediction training
             a_t = stacked_a[:, -1].long()
-            e_t_onehot = F.one_hot(stacked_e[:, -1].long(), num_classes=wm.e_dim).to(y.dtype)
+            e_t_onehot = F.one_hot(stacked_e[:, -1].long(), num_classes=wm.single_e_dim).to(y.dtype)
 
             idyn_logits = wm.idyn_predictor(torch.cat([y, next_y, e_t_onehot], dim=-1))
             prior_logits = wm.action_prior(y)
