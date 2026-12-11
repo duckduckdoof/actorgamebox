@@ -382,8 +382,8 @@ class ModWorldModel(nn.Module):
         num_frames, h, _, c = obs_space.shape
         o_dim = num_frames * c
         o_res = h
-        g_dim = flat_stack_act_space.n
-        e_dim = flat_stack_eye_space.n
+        g_dim = flat_stack_act_space.shape[0]
+        e_dim = flat_stack_eye_space.shape[0]
         a_dim = g_dim + e_dim
 
         self.o_dim = o_dim
