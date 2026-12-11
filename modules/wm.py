@@ -401,7 +401,6 @@ class ModWorldModel(nn.Module):
         # These predictors are for inverse dynamics
         # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
         self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + self.single_e_dim, self.single_g_dim, **idyn_predictor, device=device))
-        self.action_prior = compile_(nets.VectorMLP(y_dim, self.single_g_dim, **idyn_predictor, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef
@@ -414,7 +413,7 @@ class ModWorldModel(nn.Module):
         return (self.encoder, self.projector, self.predictor, self.rew_predictor, self.term_predictor)
 
     def transition_modules(self):
-        return (self.trans_predictor, self.idyn_predictor, self.action_prior)
+        return (self.trans_predictor, self.idyn_predictor)
 
     @torch.no_grad()
     def preprocess(self, o, dtype=None):
@@ -674,18 +673,15 @@ class ModWorldModelTrainer:
             e_t_onehot = F.one_hot(stacked_e[:, -1].long(), num_classes=wm.single_e_dim).to(y.dtype)
 
             idyn_logits = wm.idyn_predictor(torch.cat([idyn_yt, idyn_next_yt, e_t_onehot], dim=-1))
-            prior_logits = wm.action_prior(idyn_yt)
 
             valid = (~next_term.bool().squeeze(-1)).float()
             idyn_mask = utils.Mask(valid, valid.sum(), complete=False)
             idyn_loss = wm.idyn_predictor.loss(idyn_logits, a_t, mask=idyn_mask)
-            prior_loss = wm.action_prior.loss(prior_logits, a_t, mask=idyn_mask)
 
-            trans_loss = trans_loss + idyn_loss + prior_loss
+            trans_loss = trans_loss + idyn_loss
             trans_loss_metrics.update({
                 'idyn_loss': idyn_loss.detach(),
-                'prior_loss': prior_loss.detach(),
-                'idyn_info_gain': (prior_loss - idyn_loss).detach()
+                'idyn_info_gain': (math.log(wm.single_g_dim) - idyn_loss).detach()
             })
 
             # Helpful to log the rewards of static regions (like corners) vs dynamic ones.
@@ -693,9 +689,9 @@ class ModWorldModelTrainer:
                 # Shape of O: [B, F*C, H, W]
                 # Compute per-transition r_idm on the batch
                 idyn_logp = F.log_softmax(idyn_logits.float(), dim=-1)
-                prior_logp = F.log_softmax(prior_logits.float(), dim=-1)
-                idx = a_t.unsqueeze(-1)
-                r_batch = (idyn_logp.gather(-1, idx) - prior_logp.gather(-1, idx)).squeeze(-1)
+                uniform_logp = -math.log(wm.single_g_dim)
+                idx = a_t.long().unsqueeze(-1)
+                r_batch = idyn_logp.gather(-1, idx).squeeze(-1) - uniform_logp
                 r_batch_clamped = r_batch.clamp(min=0.0, max=math.log(wm.single_g_dim))
 
                 # Measure pixel motion on visual channels (not gray/coordconv)
