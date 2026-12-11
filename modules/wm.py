@@ -388,8 +388,8 @@ class ModWorldModel(nn.Module):
         self.y_dim = y_dim
         self.z_dim = z_dim
         self.a_dim = a_dim
-        self.single_g_dim = g_dim // stack_act_space
-        self.single_e_dim = e_dim // stack_eye_space
+        self.single_g_dim = g_dim // len(stack_act_space.nvec)
+        self.single_e_dim = e_dim // len(stack_eye_space.nvec)
 
         self.encoder = compile_(nn.Sequential(*nets.cnn(o_dim, o_res, y_dim, **encoder, memory_format=torch.channels_last, device=device)))
         self.projector = compile_(nets.VectorMLP(y_dim, z_dim, **projector, device=device))
