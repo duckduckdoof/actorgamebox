@@ -415,7 +415,7 @@ class ModActorCriticTrainer:
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
 
             # Play with this limit, to take advantage of the eye exploration (but not too much).
-            if it <= 10000:
+            if it <= 15000:
                 actor_e_loss = torch.zeros_like(reinf_e_loss)
             else:
                 actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
@@ -577,6 +577,9 @@ class ModActorCriticTrainer:
                 'imag_rew_mid': next_rs_extr[len(next_rs_extr) // 2].mean(),
                 'imag_rew_end': next_rs_extr[-1].mean(),      # Final horizon step (catches late drift)
                 'imag_rew_max': seq_masks.select(next_rs_extr).max(),           # Catches isolated reward-pocket spikes
+                'imag_rew_intr_start': next_rs_intr[0].mean(),
+                'imag_rew_intr_end': next_rs_intr[-1].mean(),
+                'imag_rew_intr_max': seq_masks.select(next_rs_intr).max()
             }
 
         policy.train()

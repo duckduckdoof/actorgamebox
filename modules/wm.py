@@ -687,6 +687,43 @@ class ModWorldModelTrainer:
                 'idyn_info_gain': (prior_loss - idyn_loss).detach()
             })
 
+            # Helpful to log the rewards of static regions (like corners) vs dynamic ones.
+            with torch.no_grad():
+                # Shape of O: [B, F*C, H, W]
+                # Compute per-transition r_idm on the batch
+                idyn_logp = F.log_softmax(idyn_logits.float(), dim=-1)
+                prior_logp = F.log_softmax(prior_logits.float(), dim=-1)
+                idx = a_t.unsqueeze(-1)
+                r_batch = (idyn_logp.gather(-1, idx) - prior_logp.gather(-1, idx)).squeeze(-1)
+                r_batch_clamped = r_batch.clamp(min=0.0, max=math.log(wm.single_g_dim))
+
+                # Measure pixel motion on visual channels (not gray/coordconv)
+                # Adjust slice [:3] or [:, -3:] to match your RGB/gray channels in o
+                b, _, h, w = o.shape
+                f, _, _, c = wm.obs_space.shape
+
+                gaze_raw = o.reshape(b, f, c, h, w)[:, -1, -2:].float()
+                if o.dtype == torch.uint8:
+                    gaze_raw = gaze_raw / 255.0
+
+                gaze_xy = gaze_raw.mean(dim=(-2, -1))                 # [B, 2] in [0, 1]
+                gaze_dist = (gaze_xy - 0.5).abs().max(dim=-1).values  # [B] in [0, 0.5]
+
+                sorted_dist = gaze_dist.sort().values
+                center_thresh = sorted_dist[b // 4]
+                border_thresh = sorted_dist[(3 * b) // 4]
+
+                center_w = ((gaze_dist <= center_thresh) & valid.bool()).float()
+                border_w = ((gaze_dist >= border_thresh) & valid.bool()).float()
+
+                r_idm_center = (r_batch_clamped * center_w).sum() / center_w.sum().clamp(min=1.0)
+                r_idm_border = (r_batch_clamped * border_w).sum() / border_w.sum().clamp(min=1.0)
+
+                trans_loss_metrics.update({
+                    'r_idm_center': r_idm_center,
+                    'r_idm_border': r_idm_border,
+                })
+
         # Optimize WM
         self.repr_optim.step(repr_loss, self.batch_size, it)
         self.trans_optim.step(trans_loss, self.batch_size, it)
