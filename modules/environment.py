@@ -368,14 +368,15 @@ class EyePatchWrapper(gym.Wrapper):
             p2 = fill_patch_from_frame(y2, x2, h2, w2)
             if scale > 1.0:
                 p2 = rgb_to_gray_1ch(p2)
-
-            # For the time being, it seems that the downscaled gray area is
-            # Still too fine detail for the model to rely on fine-grained color
-            #   foveal crop for focus.
-            # So, we'll need to downsample the gray area more to prevent it from
-            #   relying too heavily on the gray info.
-            p2 = cv2.resize(p2, (12, 12), interpolation=cv2.INTER_AREA)
-            p2 = cv2.resize(p2, (w, h), interpolation=cv2.INTER_LINEAR)
+                # For the time being, it seems that the downscaled gray area is
+                # Still too fine detail for the model to rely on fine-grained color
+                #   foveal crop for focus.
+                # So, we'll need to downsample the gray area more to prevent it from
+                #   relying too heavily on the gray info.
+                p2 = cv2.resize(p2, (12, 12), interpolation=cv2.INTER_AREA)
+                p2 = cv2.resize(p2, (w, h), interpolation=cv2.INTER_LINEAR)
+            else:
+                p2 = cv2.resize(p2, (w, h), interpolation=cv2.INTER_AREA)
             if p2.ndim == 2:
                 p2 = np.expand_dims(p2, axis=-1)
             multi_patches.append(p2)
