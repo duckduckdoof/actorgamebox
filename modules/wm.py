@@ -667,7 +667,8 @@ class ModWorldModelTrainer:
             idyn_logits = wm.idyn_predictor(torch.cat([y, next_y, e_t_onehot], dim=-1))
             prior_logits = wm.action_prior(y)
 
-            idyn_mask = utils.get_mask(~next_term.bool().squeeze(-1))
+            valid = ~next_term.bool().squeeze(-1)
+            idyn_mask = utils.Mask(valid, valid.sum(), complete=False)
             idyn_loss = wm.idyn_predictor.loss(idyn_logits, a_t, mask=idyn_mask)
             prior_loss = wm.action_prior.loss(prior_logits, a_t, mask=idyn_mask)
 
