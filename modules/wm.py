@@ -467,7 +467,7 @@ class ModWorldModel(nn.Module):
 
         idx = a_t.unsqueeze(-1)
         r_idm = idyn_logp.gather(-1, idx).squeeze(-1) - ap_logp.gather(-1, idx).squeeze(-1)
-        return r_idm.clamp(min=0.0, max=math.log(self.g_dim))
+        return r_idm.clamp(min=0.0, max=math.log(self.single_g_dim))
 
     @torch.no_grad()
     def imagine(self, agent, horizon, start_y, start_cont_mask=None):
