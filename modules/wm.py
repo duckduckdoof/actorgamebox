@@ -661,13 +661,21 @@ class ModWorldModelTrainer:
             trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
 
             # Add idyn+action prediction training
+            idyn_yt = yt.detach()
+            idyn_next_yt = next_yt.detach()
+
+            # If we don't have augmentations, we'll need to purturb y, next_y
+            if isinstance(self.augmentation, nn.Identity):
+                idyn_yt = idyn_yt + 0.05 * torch.randn_like(idyn_yt)
+                idyn_next_yt = idyn_next_yt + 0.05 * torch.randn_like(idyn_next_yt)
+
             a_t = stacked_a[:, -1].long()
             e_t_onehot = F.one_hot(stacked_e[:, -1].long(), num_classes=wm.single_e_dim).to(y.dtype)
 
-            idyn_logits = wm.idyn_predictor(torch.cat([y, next_y, e_t_onehot], dim=-1))
-            prior_logits = wm.action_prior(y)
+            idyn_logits = wm.idyn_predictor(torch.cat([idyn_yt, idyn_next_yt, e_t_onehot], dim=-1))
+            prior_logits = wm.action_prior(idyn_yt)
 
-            valid = ~next_term.bool().squeeze(-1)
+            valid = (~next_term.bool().squeeze(-1)).float()
             idyn_mask = utils.Mask(valid, valid.sum(), complete=False)
             idyn_loss = wm.idyn_predictor.loss(idyn_logits, a_t, mask=idyn_mask)
             prior_loss = wm.action_prior.loss(prior_logits, a_t, mask=idyn_mask)

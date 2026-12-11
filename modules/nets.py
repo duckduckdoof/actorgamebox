@@ -829,7 +829,7 @@ class DualHeadScalarMLP(nn.Module):
 
 class VectorMLP(nn.Module):
 
-    def __init__(self, in_dim, out_dim, dims, norm, act, init, out_bias, out_norm, objective, device=None):
+    def __init__(self, in_dim, out_dim, dims, norm, act, init, out_bias, out_norm, objective, dropout=0.0, device=None):
         super().__init__()
         if objective not in ('l1', 'l2', 'cosine', 'huber', 'ce'):
             raise ValueError(f"Unknown objective: {objective}")
@@ -838,6 +838,8 @@ class VectorMLP(nn.Module):
         self.objective = objective
 
         modules, backbone_dim = mlp(in_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
+        if dropout > 0.0:
+            modules.append(nn.Dropout(dropout))
         head_modules, _ = mlp(backbone_dim, [out_dim], norm, 'none', init, out_bias=out_bias, out_norm=out_norm, device=device)
         modules.extend(head_modules)
         self.mlp = nn.Sequential(*modules)

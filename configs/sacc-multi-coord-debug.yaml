@@ -78,13 +78,14 @@ wm:
     pred: mode
 
   idyn_predictor:
-    dims: 1024-1024
+    dims: 256
     norm: layer
     act: silu
     init: truncated_normal
     out_norm: false
     out_bias: true
     objective: ce
+    dropout: 0.1
 
   contrastive: false
   sim_coef: 12.5
