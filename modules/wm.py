@@ -401,7 +401,7 @@ class ModWorldModel(nn.Module):
         # These predictors are for inverse dynamics
         # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
         self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + self.single_e_dim, self.single_g_dim, **idyn_predictor, device=device))
-        # self.action_prior = compile_(nets.VectorMLP(y_dim, self.single_g_dim, **idyn_predictor, device=device))
+        self.action_prior = compile_(nets.VectorMLP(y_dim, self.single_g_dim, **idyn_predictor, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef
@@ -414,7 +414,7 @@ class ModWorldModel(nn.Module):
         return (self.encoder, self.projector, self.predictor, self.rew_predictor, self.term_predictor)
 
     def transition_modules(self):
-        return (self.trans_predictor, self.idyn_predictor)
+        return (self.trans_predictor, self.idyn_predictor, self.action_prior)
 
     @torch.no_grad()
     def preprocess(self, o, dtype=None):
