@@ -831,7 +831,7 @@ class VectorMLP(nn.Module):
 
     def __init__(self, in_dim, out_dim, dims, norm, act, init, out_bias, out_norm, objective, device=None):
         super().__init__()
-        if objective not in ('l1', 'l2', 'cosine', 'huber'):
+        if objective not in ('l1', 'l2', 'cosine', 'huber', 'ce'):
             raise ValueError(f"Unknown objective: {objective}")
 
         self.out_dim = out_dim
@@ -855,6 +855,15 @@ class VectorMLP(nn.Module):
             error = 1 - F.cosine_similarity(pred, target, -1, eps=1e-8)
         elif self.objective == 'huber':
             error = F.huber_loss(pred, target, reduction='none')
+        elif self.objective == 'ce':
+            # We need to reorganize channels for [B, C] and [B, T, C] shapes
+            logits = pred.reshape(-1, pred.shape[-1])
+            tgt = (
+                target.reshape(-1, target.shape[-1])
+                if target.ndim == pred.ndim
+                else target.reshape(-1).long()
+            )
+            error = F.cross_entropy(logits, tgt, reduction="none")
         else:
             raise NotImplementedError()
 

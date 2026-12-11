@@ -77,6 +77,16 @@ wm:
     dist: bernoulli
     pred: mode
 
+  idyn_predictor:
+    dims: 1024-1024
+    norm: layer
+    act: silu
+    init: truncated_normal
+    out_norm: false
+    out_biad: true
+    objective: ce
+
+
   contrastive: false
   sim_coef: 12.5
   var_coef: 25.0

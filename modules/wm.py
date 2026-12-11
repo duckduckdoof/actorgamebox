@@ -360,7 +360,7 @@ class ModWorldModel(nn.Module):
     """ World model for the actor, of the environment """
 
     def __init__(self, obs_space, stack_act_space, stack_eye_space, y_dim, z_dim, encoder, projector, predictor,
-                trans_predictor, rew_predictor, term_predictor, contrastive, sim_coef, var_coef, cov_coef,
+                trans_predictor, rew_predictor, term_predictor, idyn_predictor, contrastive, sim_coef, var_coef, cov_coef,
                 rew_coef, term_coef, *, compile_, device=None):
         super().__init__()
 
@@ -380,7 +380,9 @@ class ModWorldModel(nn.Module):
         num_frames, h, _, c = obs_space.shape
         o_dim = num_frames * c
         o_res = h
-        a_dim = flat_stack_act_space.shape[0] + flat_stack_eye_space.shape[0]
+        g_dim = flat_stack_act_space[0]
+        e_dim = flat_stack_eye_space[0]
+        a_dim = g_dim + e_dim
 
         self.o_dim = o_dim
         self.y_dim = y_dim
@@ -392,7 +394,11 @@ class ModWorldModel(nn.Module):
         self.trans_predictor = compile_(nets.VectorMLP(y_dim + a_dim, y_dim, **trans_predictor, device=device))
         self.rew_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim, **rew_predictor, device=device))
         self.term_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim, **term_predictor, device=device))
-        self.ensemble_predictor = compile_(nets.BatchedEnsembleModule(y_dim, a_dim, 512, num_heads=5, device=device))
+
+        # These predictors are for inverse dynamics
+        # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
+        self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + e_dim, g_dim, **idyn_predictor, device=device))
+        self.action_prior = compile_(nets.VectorMLP(y_dim, g_dim, **idyn_predictor, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef
@@ -405,10 +411,7 @@ class ModWorldModel(nn.Module):
         return (self.encoder, self.projector, self.predictor, self.rew_predictor, self.term_predictor)
 
     def transition_modules(self):
-        return (self.trans_predictor,)
-
-    def ensemble_modules(self):
-        return (self.ensemble_predictor,)
+        return (self.trans_predictor, self.idyn_predictor, self.action_prior)
 
     @torch.no_grad()
     def preprocess(self, o, dtype=None):
@@ -562,7 +565,7 @@ class ModWorldModel(nn.Module):
 
 class ModWorldModelTrainer:
 
-    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim, ensemble_optim, 
+    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim, 
                 debug, init_steps, eval_mode, total_its, rng, *, autocast, compile_):
 
         if eval_mode not in ('none', 'decoder'):
@@ -576,7 +579,6 @@ class ModWorldModelTrainer:
 
         self.repr_optim = nets.Optimizer(nn.ModuleList(wm.representation_modules()), **repr_optim, total_its=total_its, autocast=autocast)
         self.trans_optim = nets.Optimizer(nn.ModuleList(wm.transition_modules()), **trans_optim, total_its=total_its, autocast=autocast)
-        self.ensemble_optim = nets.Optimizer(nn.ModuleList(wm.ensemble_modules()), **ensemble_optim, total_its=total_its, autocast=autocast)
 
         self.init_steps = init_steps
         self.eval_mode = eval_mode
@@ -627,7 +629,7 @@ class ModWorldModelTrainer:
 
             repr_loss, repr_loss_metrics, yt, next_yt = wm.representation_loss(ot, next_ot, flat_a, flat_e, next_r, next_term)
 
-        # Transition + Ensemble loss
+        # Transition loss (includes idyn+action prior losses)
         with self.autocast():
             if isinstance(self.augmentation, nn.Identity):
                 y = yt.detach()
@@ -638,15 +640,12 @@ class ModWorldModelTrainer:
                     y = wm.encoder(o)
                     next_y = wm.encoder(next_o)
 
-            cont_mask = (1 - next_term.float()).reshape(-1)
-            ensemble_loss, ensemble_metrics = wm.ensemble_predictor.loss(y.detach(), flat_a, flat_e, next_y, cont_mask)
             trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
 
         # Optimize WM
         self.repr_optim.step(repr_loss, self.batch_size, it)
         self.trans_optim.step(trans_loss, self.batch_size, it)
-        self.ensemble_optim.step(ensemble_loss, self.batch_size, it)
-        metrics = {**repr_loss_metrics, **trans_loss_metrics, **ensemble_metrics}
+        metrics = {**repr_loss_metrics, **trans_loss_metrics}
         return metrics, y
 
     def _optimize_decoder(self, o, y, it):
