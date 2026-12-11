@@ -373,15 +373,17 @@ class ModWorldModel(nn.Module):
         self.obs_space = obs_space
         self.stack_act_space = stack_act_space
         flat_stack_act_space = gym.spaces.flatten_space(stack_act_space)
+        print(f"flat stack act space: {flat_stack_act_space}")
 
         self.stack_eye_space = stack_eye_space
         flat_stack_eye_space = gym.spaces.flatten_space(stack_eye_space)
+        print(f"flat stack eye space: {flat_stack_eye_space}")
 
         num_frames, h, _, c = obs_space.shape
         o_dim = num_frames * c
         o_res = h
-        g_dim = flat_stack_act_space[0]
-        e_dim = flat_stack_eye_space[0]
+        g_dim = flat_stack_act_space.n
+        e_dim = flat_stack_eye_space.n
         a_dim = g_dim + e_dim
 
         self.o_dim = o_dim
