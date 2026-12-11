@@ -497,7 +497,7 @@ class ModWorldModel(nn.Module):
             next_y = y + self.trans_predictor(inp)
 
             # Ensemble prediction rewards for intrinsic reward
-            g_log_probs, _, _, _ = agent.policy.get_stats(y)
+            g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
             idm_rs = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
 
             inp = torch.cat([y, flat_a, flat_e, next_y], -1)
