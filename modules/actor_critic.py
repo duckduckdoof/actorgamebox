@@ -10,6 +10,8 @@ NN Design of the AC module.
 """
 
 # IMPORTS
+import math
+
 import torch
 from torch import nn
 
@@ -355,8 +357,9 @@ class ModActorCriticTrainer:
     """ Trainer for AC """
 
     def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
-                gamma_extr, gamma_intr, lmbda, g_entropy_coef, e_entropy_coef, intr_coef,
-                target_decay, target_returns, target_coef, target_every,
+                gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup,
+                init_e_entropy, target_e_entropy, alpha_e_min, alpha_e_max,
+                intr_coef, target_decay, target_returns, target_coef, target_every,
                 *, total_its, rng, autocast, compile_):
 
         self.policy = policy
@@ -371,8 +374,25 @@ class ModActorCriticTrainer:
         self.gamma_intr = gamma_intr
         self.lmbda = lmbda
         self.g_entropy_coef = g_entropy_coef
-        self.e_entropy_coef = e_entropy_coef
+        self.g_warmup = g_warmup
         self.intr_coef = intr_coef
+
+        # We now have a learnable parameter for the eye head entropy coefficient.
+        # This is to prevent the extremely sensitive tradeoff behavior of:
+        #   1. high entropy: no real learned behavior
+        #   2. low entropy:  overfitting bad gaze behavior
+        self.target_e_entropy = target_e_entropy
+        self.log_alpha_e_min = math.log(alpha_e_min)
+        self.log_alpha_e_max = math.log(alpha_e_max)
+        device = policy.parameters().device
+        self.log_alpha_e = nn.Parameter(
+            torch.tensor(
+                math.log(init_e_entropy), 
+                dtype=torch.float32, 
+                device=device
+            )
+        )
+        self.alpha_e_optim = torch.optim.Adam([self.log_alpha_e], lr=1e-3)
 
         if target_decay < 1 and target_every > 0:
             self.has_target = True
@@ -397,7 +417,7 @@ class ModActorCriticTrainer:
             target_v_extr, target_v_intr, 
             ret_extr, ret_intr, 
             adv_extr, adv_extr_e, adv_intr, 
-            seq_mask, e_seq_mask, it
+            seq_mask, e_seq_mask, it, alpha_e
         ):
         actor, critic = self.policy.actor, self.policy.critic
 
@@ -415,10 +435,10 @@ class ModActorCriticTrainer:
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
 
             # Play with this limit, to take advantage of the eye exploration (but not too much).
-            if it <= 15000:
+            if it <= self.g_warmup:
                 actor_e_loss = torch.zeros_like(reinf_e_loss)
             else:
-                actor_e_loss = reinf_e_loss + self.e_entropy_coef * entr_e_loss
+                actor_e_loss = reinf_e_loss + alpha_e * entr_e_loss
 
             metrics = {
                 'game_reinforce_loss': reinf_g_loss,
@@ -583,6 +603,9 @@ class ModActorCriticTrainer:
                 'imag_rew_intr_max': seq_masks.select(next_rs_intr).max()
             }
 
+        # Additional alpha_e training outside of compiled optimize()
+        alpha_e = self.log_alpha_e.exp().detach()
+
         policy.train()
         metrics = self._optimize(
             x, a, e, 
@@ -590,8 +613,22 @@ class ModActorCriticTrainer:
             ret_e, ret_i, 
             adv_e, adv_e_e, adv_i, 
             seq_mask, e_seq_mask, 
-            it
+            it, alpha_e
         )
+
+        # alpha_e updates
+        if it > self.g_warmup:
+            h_e = -metrics['eye_entropy_loss'].detach().float()
+            alpha_e_loss = self.log_alpha_e * (h_e - self.target_e_entropy)
+
+            self.alpha_e_optim.zero_grad(set_to_none=True)
+            alpha_e_loss.backward()
+            self.alpha_e_optim.step()
+
+            with torch.no_grad():
+                self.log_alpha_e.clamp_(self.log_alpha_e_min, self.log_alpha_e_max)
+
+        metrics['alpha_e'] = self.log_alpha_e.exp().detach()
 
         if self.has_target:
             while (it - self._target_it) >= self.target_every:
