@@ -384,7 +384,7 @@ class ModActorCriticTrainer:
         self.target_e_entropy = target_e_entropy
         self.log_alpha_e_min = math.log(alpha_e_min)
         self.log_alpha_e_max = math.log(alpha_e_max)
-        device = policy.parameters().device
+        device = next(policy.parameters()).device
         self.log_alpha_e = nn.Parameter(
             torch.tensor(
                 math.log(init_e_entropy), 
