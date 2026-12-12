@@ -358,7 +358,7 @@ class ModActorCriticTrainer:
 
     def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
                 gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup,
-                init_e_entropy, target_e_entropy, alpha_e_min, alpha_e_max,
+                init_e_entropy, target_e_entropy, alpha_e_min, alpha_e_max, alpha_e_lr,
                 intr_coef, target_decay, target_returns, target_coef, target_every,
                 *, total_its, rng, autocast, compile_):
 
@@ -392,7 +392,7 @@ class ModActorCriticTrainer:
                 device=device
             )
         )
-        self.alpha_e_optim = torch.optim.Adam([self.log_alpha_e], lr=1e-3)
+        self.alpha_e_optim = torch.optim.Adam([self.log_alpha_e], lr=alpha_e_lr)
 
         if target_decay < 1 and target_every > 0:
             self.has_target = True

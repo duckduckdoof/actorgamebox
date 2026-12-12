@@ -199,8 +199,9 @@ trainer:
       # Instead of fixing e_entropy, set a target
       init_e_entropy: 2e-2
       target_e_entropy: 1.65
-      alpha_e_min: 1e-4
+      alpha_e_min: 8e-3
       alpha_e_max: 0.2
+      alpha_e_lr: 1e-4
       intr_coef: 1.0
       target_decay: 0.98
       target_returns: false
