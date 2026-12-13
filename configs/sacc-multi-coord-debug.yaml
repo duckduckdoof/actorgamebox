@@ -16,6 +16,7 @@ env: &game_env
 wm:
   y_dim: 512
   z_dim: 2048
+  intr_mode: sugarl
 
   encoder:
     channels: 64-128-256-64
@@ -196,7 +197,8 @@ trainer:
       lmbda: 0.95
       g_entropy_coef: 2e-3
       g_warmup: 15000
-      # Instead of fixing e_entropy, set a target
+
+      # SUGARL configs
       init_e_entropy: 2e-2
       target_e_ratio: 0.75
       target_e_entropy: 1.65

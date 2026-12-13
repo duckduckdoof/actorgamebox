@@ -359,7 +359,7 @@ class WorldModelTrainer:
 class ModWorldModel(nn.Module):
     """ World model for the actor, of the environment """
 
-    def __init__(self, obs_space, stack_act_space, stack_eye_space, y_dim, z_dim, encoder, projector, predictor,
+    def __init__(self, obs_space, stack_act_space, stack_eye_space, y_dim, z_dim, intr_mode, encoder, projector, predictor,
                 trans_predictor, rew_predictor, term_predictor, idyn_predictor, contrastive, sim_coef, var_coef, cov_coef,
                 rew_coef, term_coef, eye_bounds_cfg, *, compile_, device=None):
         super().__init__()
@@ -391,6 +391,8 @@ class ModWorldModel(nn.Module):
         self.single_g_dim = g_dim // len(stack_act_space.nvec)
         self.single_e_dim = e_dim // len(stack_eye_space.nvec)
 
+        self.intr_mode = intr_mode
+
         self.encoder = compile_(nn.Sequential(*nets.cnn(o_dim, o_res, y_dim, **encoder, memory_format=torch.channels_last, device=device)))
         self.projector = compile_(nets.VectorMLP(y_dim, z_dim, **projector, device=device))
         self.predictor = compile_(nets.VectorMLP(z_dim + a_dim, z_dim, **predictor, device=device))
@@ -401,6 +403,9 @@ class ModWorldModel(nn.Module):
         # These predictors are for inverse dynamics
         # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
         self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + self.single_e_dim, self.single_g_dim, **idyn_predictor, device=device))
+
+        # predictors for action controllability
+        self.ensemble_predictor = compile_(nets.BatchedEnsembleModule(y_dim, a_dim, 512, num_heads=5, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef
@@ -425,6 +430,9 @@ class ModWorldModel(nn.Module):
 
     def transition_modules(self):
         return (self.trans_predictor, self.idyn_predictor)
+
+    def ensemble_modules(self):
+        return (self.ensemble_predictor,)
 
     @torch.no_grad()
     def preprocess(self, o, dtype=None):
@@ -493,6 +501,41 @@ class ModWorldModel(nn.Module):
         r_idm = idyn_logp.gather(-1, idx).squeeze(-1) - ap_logp.gather(-1, idx).squeeze(-1)
         return r_idm.clamp(min=0.0, max=math.log(self.single_g_dim))
 
+    def _ctrl_rs(self, y, stacked_a, flat_e, num_probes=5, use_std=True):
+        """
+        Replaces ensemble predictor rewards.
+
+        Ideally, we prevent bias towards an action's imagined reward
+        by counteracting it with (hopefully the same bias) with random
+        sampled other actions. Only actions with real grounded rewards
+        should break through versus their counterfactuals (since the 
+        'fake' imagined ones shouldn't average out the real ones)/
+        """
+        b = y.shape[0]
+        device = y.device
+        act_space = self.stack_act_space.nvec[0]
+
+        cf_a = torch.randint(0, act_space, (num_probes, b), device=device)
+
+        # change stacked actions from [B, stack] to [K, B, stack], and add new counterfactual action
+        cf_stacked_a = stacked_a.unsqueeze(0).expand(num_probes, -1, -1).clone()
+        cf_stacked_a[:, :, -1] = cf_a
+
+        # Flatten back to [K*B, stack] to fit the original size for prediction
+        flat_cf_a = self.flatten_actions(cf_stacked_a.reshape(num_probes * b, -1), dtype=y.dtype)
+        y_exp = y.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
+        e_exp = flat_e.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
+
+        # Make prediction with flattened y, a, e; then reshape back to [K, B, ...]
+        cf_inp = torch.cat([y_exp, flat_cf_a, e_exp], dim=-1)
+        cf_deltas = self.trans_predictor(cf_inp).reshape(num_probes, b, -1)
+
+        # Get the mean variance across B on K
+        ctrl_var = cf_deltas.var(dim=0, unbiased=False).mean(dim=-1)
+        if use_std:
+            return ctrl_var.clamp_min(1e-8).sqrt()
+        return ctrl_var
+
     @torch.no_grad()
     def imagine(self, agent, horizon, start_y, start_cont_mask=None, start_eye_pos=None):
         assert not self.training
@@ -532,13 +575,18 @@ class ModWorldModel(nn.Module):
 
             # Ensemble prediction rewards for intrinsic reward
             g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
-            idm_rs = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
+            if self.intr_mode == 'sugarl':
+                intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
+            elif self.intr_mode == 'ctrl':
+                intr_r = self._ctrl_rs(y, stacked_a, flat_e)
+            else:
+                raise ValueError(f"Unknown intr_mode: {self.intr_mode}. Only 'sugarl' and 'ctrl' allowed.")
 
             inp = torch.cat([y, flat_a, flat_e, next_y], -1)
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
-            history.append([y, a, stacked_a, e, stacked_e, e_valid_mask, next_y, next_r, idm_rs, next_term])
+            history.append([y, a, stacked_a, e, stacked_e, e_valid_mask, next_y, next_r, intr_r, next_term])
 
             next_cont_mask = utils.get_mask(1 - next_term.float())
             y = next_cont_mask.apply(next_y)
@@ -618,7 +666,7 @@ class ModWorldModel(nn.Module):
 
 class ModWorldModelTrainer:
 
-    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim, 
+    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim, ensemble_optim, 
                 debug, init_steps, eval_mode, total_its, rng, *, autocast, compile_):
 
         if eval_mode not in ('none', 'decoder'):
@@ -632,6 +680,7 @@ class ModWorldModelTrainer:
 
         self.repr_optim = nets.Optimizer(nn.ModuleList(wm.representation_modules()), **repr_optim, total_its=total_its, autocast=autocast)
         self.trans_optim = nets.Optimizer(nn.ModuleList(wm.transition_modules()), **trans_optim, total_its=total_its, autocast=autocast)
+        self.ensemble_optim = nets.Optimizer(nn.ModuleList(wm.ensemble_modules()), **ensemble_optim, total_its=total_its, autocast=autocast)
 
         self.init_steps = init_steps
         self.eval_mode = eval_mode
@@ -642,7 +691,7 @@ class ModWorldModelTrainer:
 
         if eval_mode == 'decoder':
             # We only want the first 3-4 channels, ignoring the coordconv channels (if present)
-            frames, _, _, channels = wm.obs_space.shape
+            _, _, _, channels = wm.obs_space.shape
             self.decoder_channels = 4 if channels in (4, 6) else 3
             device = next(wm.parameters()).device
             self.decoder = compile_(nn.Sequential(*nets.transpose_cnn(
@@ -693,6 +742,8 @@ class ModWorldModelTrainer:
                     y = wm.encoder(o)
                     next_y = wm.encoder(next_o)
 
+            cont_mask = (1 - next_term.float()).reshape(-1)
+            ensemble_loss, ensemble_metrics = wm.ensemble_predictor.loss(y.detach(), flat_a, flat_e, next_y, cont_mask)
             trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
 
             # Add idyn+action prediction training
@@ -759,7 +810,8 @@ class ModWorldModelTrainer:
         # Optimize WM
         self.repr_optim.step(repr_loss, self.batch_size, it)
         self.trans_optim.step(trans_loss, self.batch_size, it)
-        metrics = {**repr_loss_metrics, **trans_loss_metrics}
+        self.ensemble_optim.step(ensemble_loss, self.batch_size, it)
+        metrics = {**repr_loss_metrics, **trans_loss_metrics, **ensemble_metrics}
         return metrics, y
 
     def _optimize_decoder(self, o, y, it):
