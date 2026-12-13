@@ -303,7 +303,7 @@ class ModActor(nn.Module):
             e_logits = e_logits.type(torch.float32)
         if temperature != 1:
             e_logits = e_logits / temperature
-        if e_valid_mask:
+        if e_valid_mask is not None:
             mask_val = -1e4 if e_logits.dtype == torch.float16 else -1e9
             e_logits = e_logits.masked_fill(~e_valid_mask, mask_val)
         e_log_probs = torch.log_softmax(e_logits, -1)
