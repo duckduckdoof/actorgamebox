@@ -260,9 +260,9 @@ class ModActorCriticPolicy(nn.Module):
         self.critic = compile_(nets.DualHeadScalarMLP(x_dim, **critic, device=device))
 
     @torch.no_grad()
-    def forward(self, x, temperature=1):
+    def forward(self, x, temperature=1, e_valid_mask=None):
         assert not self.actor.training
-        acts = self.actor(x, temperature=temperature)
+        acts = self.actor(x, temperature=temperature, e_valid_mask=e_valid_mask)
         return acts
 
     def create_trainer(self, config, *, total_its, rng, autocast, compile_):
