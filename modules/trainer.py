@@ -228,7 +228,9 @@ class ModTrainer:
             self.agent_state = agent.start()
             self.cont_mask = utils.get_mask(torch.ones(1, dtype=torch.bool, device=replay_buffer.device))
             for _ in range(init_steps):
-                a, stacked_a, e, stacked_e, self.agent_state = agent.act_random(self.agent_state, self.cont_mask, self.rng)
+                o = replay_buffer.cont_o
+                e_valid_mask = wm.get_eye_valid_mask(o)
+                a, stacked_a, e, stacked_e, self.agent_state = agent.act_random(self.agent_state, self.cont_mask, self.rng, e_valid_mask)
                 self._env_step(a, stacked_a, e, stacked_e)
 
     def close(self):
@@ -261,10 +263,11 @@ class ModTrainer:
         with self.autocast(), torch.no_grad():
             o = self.replay_buffer.cont_o
             y = wm.encode(o)
+            e_valid_mask = wm.get_eye_valid_mask(o)
             if self.rng.random() < self.env_eps:
-                a, stacked_a, e, stacked_e, self.agent_state = agent.act_random(self.agent_state, self.cont_mask, self.rng)
+                a, stacked_a, e, stacked_e, self.agent_state = agent.act_random(self.agent_state, self.cont_mask, self.rng, e_valid_mask)
             else:
-                a, stacked_a, e, stacked_e, self.agent_state = agent.act(self.agent_state, self.cont_mask, y, temperature=self.env_temp)
+                a, stacked_a, e, stacked_e, self.agent_state = agent.act(self.agent_state, self.cont_mask, y, temperature=self.env_temp, e_valid_mask=e_valid_mask)
 
         # Take one env step
         self._env_step(a, stacked_a, e, stacked_e)
@@ -272,15 +275,16 @@ class ModTrainer:
         # Train the WM by one step
         start_time = time.time()
         start_y = None
+        start_eye_pos = None
         while self.wm_it <= it:
-            wm_metrics, start_y = self.wm_trainer.train(it)
+            wm_metrics, start_y, start_eye_pos = self.wm_trainer.train(it)
             self.wm_agg.append(wm_metrics)
             self.wm_it += self.wm_every
         wm_end_time = time.time()
 
         # Train the agent
         while self.agent_it <= it:
-            agent_metrics = self.agent_trainer.train(it, start_y)
+            agent_metrics = self.agent_trainer.train(it, start_y, start_eye_pos)
             self.agent_agg.append(agent_metrics)
             self.agent_it += self.agent_every
         end_time = time.time()

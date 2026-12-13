@@ -285,7 +285,7 @@ class ModActor(nn.Module):
         self.g_head = nets.init_(nn.Linear(backbone_dim, a_dim, bias=True, device=device), out_init)
         self.e_head = nets.init_(nn.Linear(backbone_dim, e_dim, bias=True, device=device), out_init)
 
-    def get_stats(self, inp, temperature=1, full_precision=False):
+    def get_stats(self, inp, temperature=1, full_precision=False, e_valid_mask=None):
         x = self.share(inp)
 
         # Game action stats
@@ -303,6 +303,9 @@ class ModActor(nn.Module):
             e_logits = e_logits.type(torch.float32)
         if temperature != 1:
             e_logits = e_logits / temperature
+        if e_valid_mask:
+            mask_val = -1e4 if e_logits.dtype == torch.float16 else -1e9
+            e_logits = e_logits.masked_fill(~e_valid_mask, mask_val)
         e_log_probs = torch.log_softmax(e_logits, -1)
         e_probs = torch.exp(e_log_probs)
 
@@ -316,8 +319,8 @@ class ModActor(nn.Module):
         return g_sample, e_sample
 
     @torch.no_grad()
-    def forward(self, x, temperature=1):
-        stats = self.get_stats(x, temperature=temperature)
+    def forward(self, x, temperature=1, e_valid_mask=None):
+        stats = self.get_stats(x, temperature=temperature, e_valid_mask=e_valid_mask)
         g_sample, e_sample = self.predict(stats)
         return g_sample, e_sample
 
@@ -358,7 +361,7 @@ class ModActorCriticTrainer:
 
     def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
                 gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup,
-                init_e_entropy, target_e_entropy, alpha_e_min, alpha_e_max, alpha_e_lr,
+                init_e_entropy, target_e_ratio, target_e_entropy, alpha_e_min, alpha_e_max, alpha_e_lr,
                 intr_coef, target_decay, target_returns, target_coef, target_every,
                 *, total_its, rng, autocast, compile_):
 
@@ -381,6 +384,7 @@ class ModActorCriticTrainer:
         # This is to prevent the extremely sensitive tradeoff behavior of:
         #   1. high entropy: no real learned behavior
         #   2. low entropy:  overfitting bad gaze behavior
+        self.target_e_ratio = target_e_ratio
         self.target_e_entropy = target_e_entropy
         self.log_alpha_e_min = math.log(alpha_e_min)
         self.log_alpha_e_max = math.log(alpha_e_max)
@@ -417,13 +421,14 @@ class ModActorCriticTrainer:
             target_v_extr, target_v_intr, 
             ret_extr, ret_intr, 
             adv_extr, adv_extr_e, adv_intr, 
-            seq_mask, e_seq_mask, it, alpha_e
+            seq_mask, e_seq_mask, it, alpha_e,
+            e_valid_mask=None
         ):
         actor, critic = self.policy.actor, self.policy.critic
 
         # Actor loss train
         with self.autocast():
-            actor_stats = actor.get_stats(x, full_precision=True)
+            actor_stats = actor.get_stats(x, full_precision=True, e_valid_mask=e_valid_mask)
             entr_g_loss, _ = actor.entropy_loss(actor_stats, seq_mask)
             _, entr_e_loss = actor.entropy_loss(actor_stats, e_seq_mask)
 
@@ -480,7 +485,7 @@ class ModActorCriticTrainer:
         self.critic_optim.step(critic_loss, batch_size, it)
         return metrics
 
-    def train(self, it, xs, final_x, as_, es_, next_rs_extr, next_rs_intr, next_terms):
+    def train(self, it, xs, final_x, as_, es_, next_rs_extr, next_rs_intr, next_terms, e_valid_masks=None):
         policy = self.policy
         return_norm_extr = self.return_norm_extr
         return_norm_intr = self.return_norm_intr
@@ -574,7 +579,7 @@ class ModActorCriticTrainer:
             eye_seq_masks = utils.get_mask(eye_mask_vals)
 
             # We now pass adv_intr_e, instead of adv_intr to the eye so we don't hallucinate on too many imagined steps.
-            x, a, e, ret_e, ret_i, adv_e, adv_e_e, adv_i, seq_mask, e_seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr,  adv_extr, adv_extr_e, adv_intr_e, seq_masks, eye_seq_masks)]
+            x, a, e, ret_e, ret_i, adv_e, adv_e_e, adv_i, seq_mask, e_seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr, adv_extr, adv_extr_e, adv_intr_e, seq_masks, eye_seq_masks)]
 
             # This is an edge case since we usually run has_target, but oh well.
             target_v_extr, target_v_intr = None, None
@@ -603,6 +608,19 @@ class ModActorCriticTrainer:
                 'imag_rew_intr_max': seq_masks.select(next_rs_intr).max()
             }
 
+            # If we have eye masks:
+            if e_valid_masks is not None:
+                e_valid_mask = utils.flatten_seq(e_valid_masks)
+                valid_counts = e_valid_masks.sum(dim=-1).float().reshape_as(eye_seq_masks.values)
+                target_h_seq = self.target_e_ratio * torch.log(valid_counts)
+                target_h_e = eye_seq_masks.mean(target_h_seq).float()
+
+                batch_metrics['eye_valid_actions'] = eye_seq_masks.mean(valid_counts)
+                batch_metrics['target_e_entropy'] = target_h_e
+            else:
+                e_valid_mask = None
+                target_h_e = self.target_e_entropy
+
         # Additional alpha_e training outside of compiled optimize()
         alpha_e = self.log_alpha_e.exp().detach()
 
@@ -613,13 +631,14 @@ class ModActorCriticTrainer:
             ret_e, ret_i, 
             adv_e, adv_e_e, adv_i, 
             seq_mask, e_seq_mask, 
-            it, alpha_e
+            it, alpha_e,
+            e_valid_mask=e_valid_mask
         )
 
         # alpha_e updates
         if it > self.g_warmup:
             h_e = -metrics['eye_entropy_loss'].detach().float()
-            alpha_e_loss = self.log_alpha_e * (h_e - self.target_e_entropy)
+            alpha_e_loss = self.log_alpha_e * (h_e - target_h_e)
 
             self.alpha_e_optim.zero_grad(set_to_none=True)
             alpha_e_loss.backward()

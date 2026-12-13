@@ -241,6 +241,8 @@ class EyePatchWrapper(gym.Wrapper):
         super().__init__(env)
         self.game_env = env
 
+        self.frame_size = self.observation_space.shape[:2]
+
         # Perform sanity checks here.
         if isinstance(patch_size, int):
             self.patch_size = (patch_size, patch_size)
@@ -262,6 +264,7 @@ class EyePatchWrapper(gym.Wrapper):
         self.observation_space = gym.spaces.Box(0, 255, self.obs_shape, dtype=np.uint8)
 
         # Eye movement map from discrete space.
+        self.mov_scale = mov_scale
         self.eye_action_to_displacement = {
             0: np.array([0., 0.]) * mov_scale,    # NOOP
             1: np.array([1., 0.]) * mov_scale,    # DOWN
@@ -403,6 +406,7 @@ class EyePatchWrapper(gym.Wrapper):
         """ Starts a new episode. """
         # Reset the game environment + eye postition on frame.
         self.frame, _ = self.game_env.reset(seed=seed, options=options)
+        assert self.frame_size ==  self.frame.shape[:2]
 
         # Get initial patch position
         self.patch_pos = self._rand_patch_pos()

@@ -102,6 +102,12 @@ def main(game=ROM.Pong_NoFrameskip):
 
     a_dim = game_action_space.n
     e_dim = eye_action_space.n
+
+    eye_bounds_cfg = {
+        'frame_shape': env.get_wrapper_attr('frame_size'),
+        'patch_size': env.get_wrapper_attr('patch_size'),
+        'mov_scale': env.get_wrapper_attr('mov_scale')
+    }
     policy = ModActorCriticPolicy(
         y_dim,
         a_dim,
@@ -122,6 +128,7 @@ def main(game=ROM.Pong_NoFrameskip):
         agent.stack_act_space, 
         agent.stack_eye_space,
         **config.wm, 
+        eye_bounds_cfg=eye_bounds_cfg,
         compile_=compile_, 
         device=device
     )

@@ -361,7 +361,7 @@ class ModWorldModel(nn.Module):
 
     def __init__(self, obs_space, stack_act_space, stack_eye_space, y_dim, z_dim, encoder, projector, predictor,
                 trans_predictor, rew_predictor, term_predictor, idyn_predictor, contrastive, sim_coef, var_coef, cov_coef,
-                rew_coef, term_coef, *, compile_, device=None):
+                rew_coef, term_coef, eye_bounds_cfg, *, compile_, device=None):
         super().__init__()
 
         if not (isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 4):
@@ -409,6 +409,17 @@ class ModWorldModel(nn.Module):
         self.rew_coef = rew_coef
         self.term_coef = term_coef
 
+        # Eye bounds helper
+        if eye_bounds_cfg is not None:
+            self.eye_bounds = nets.EyeBoundsHelper(
+                frame_shape=eye_bounds_cfg['frame_shape'],
+                patch_size=eye_bounds_cfg['patch_size'],
+                mov_scale=eye_bounds_cfg['mov_scale'],
+                device=device
+            )
+        else:
+            self.eye_bounds = None
+
     def representation_modules(self):
         return (self.encoder, self.projector, self.predictor, self.rew_predictor, self.term_predictor)
 
@@ -453,6 +464,20 @@ class ModWorldModel(nn.Module):
         y = self.encoder(o)
         return y
 
+    @torch.no_grad()
+    def extract_eye_pos(self, o):
+        if self.eye_bounds is None:
+            return None
+        o_proc = self.preprocess(o, dtype=torch.float32)
+        return self.eye_bounds.extract_pos(o_proc)
+
+    @torch.no_grad
+    def get_eye_valid_mask(self, o):
+        eye_pos = self.extract_eye_pos(o)
+        if eye_pos is None:
+            return None
+        return self.eye_bounds.valid_mask(eye_pos[0], eye_pos[1])
+
     def _idm_rs(self, y, next_y, stacked_a, stacked_e, g_log_probs):
         # Compute the idyn rewards, from idyn - action prior estimates
         a_t = stacked_a[:, -1].long()
@@ -469,7 +494,7 @@ class ModWorldModel(nn.Module):
         return r_idm.clamp(min=0.0, max=math.log(self.single_g_dim))
 
     @torch.no_grad()
-    def imagine(self, agent, horizon, start_y, start_cont_mask=None):
+    def imagine(self, agent, horizon, start_y, start_cont_mask=None, start_eye_pos=None):
         assert not self.training
 
         y = start_y
@@ -477,16 +502,26 @@ class ModWorldModel(nn.Module):
             y = start_cont_mask.apply(y)
         agent_state = agent.start()
         cont_mask = start_cont_mask
+        eye_pos = start_eye_pos
         history = []
 
         # This needs to be parallel with sh in AC
         # We don't want to pollute the values with eye actions we intend to ignore past a certain horizon point.
         sh = 5
         for t in range(horizon):
-            a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y)
+            # Create mask from the initial position of the eye by the time y is fed here.
+            if eye_pos is not None:
+                e_valid_mask = self.eye_bounds.valid_mask(eye_pos[0], eye_pos[1])
+            else:
+                e_valid_mask = None
+
+            a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y, e_valid_mask)
             if t >= sh:
                 e = torch.zeros_like(e)
                 stacked_e = torch.zeros_like(stacked_e)
+
+            if eye_pos is not None:
+                eye_pos = self.eye_bounds.step_pos(eye_pos[0], eye_pos[1], e)
 
             flat_a = self.flatten_actions(stacked_a, dtype=y.dtype)
             flat_e = self.flatten_eye(stacked_e, dtype=y.dtype)
@@ -503,7 +538,7 @@ class ModWorldModel(nn.Module):
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
-            history.append([y, a, stacked_a, e, stacked_e, next_y, next_r, idm_rs, next_term])
+            history.append([y, a, stacked_a, e, stacked_e, e_valid_mask, next_y, next_r, idm_rs, next_term])
 
             next_cont_mask = utils.get_mask(1 - next_term.float())
             y = next_cont_mask.apply(next_y)
@@ -761,7 +796,9 @@ class ModWorldModelTrainer:
             decoder_metrics = self._optimize_decoder(o, y, it)
             metrics.update(decoder_metrics)
 
-        return metrics, y
+        # Get eye mask for initial observation (with position in coordconv)
+        start_eye_pos = self.wm.extract_eye_pos(o)
+        return metrics, y, start_eye_pos
 
     @torch.no_grad()
     def evaluate(self, agent, seed):
@@ -800,6 +837,7 @@ class ModWorldModelTrainer:
             y = wm.encode(o)
             ohat = decoder(y)
 
+            start_eye_pos = wm.extract_eye_pos(o)
             o = wm.preprocess(o, dtype=ohat.dtype)
             o_viz = self._get_viz_target(o)
 
@@ -809,7 +847,7 @@ class ModWorldModelTrainer:
             img = (img.permute(1, 2, 0) * 255.).byte().cpu().numpy()
             metrics['recons'] = wandb.Image(img)
 
-            ys = wm.imagine(agent, self.dream_horizon, y, cont_mask)[0]
+            ys = wm.imagine(agent, self.dream_horizon, y, cont_mask, start_eye_pos)[0]
             ys = torch.stack(ys, 0)
             ohat = utils.apply_seq(decoder, ys)
 

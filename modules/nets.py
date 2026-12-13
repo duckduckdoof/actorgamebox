@@ -443,6 +443,57 @@ class CoordsConv(nn.Module):
         # Make sure to concatenate the channels on the channel dim
         return torch.cat([x, yy_channel, xx_channel], dim=1)
 
+class EyeBoundsHelper(nn.Module):
+    # Helper for determining which actions are allowed.
+    # This is used for addressing issues where random walks put the actor
+    #   in a corner/edge, with allowing actions to press into the wall
+    #   and have reward erroneously tied to these wandering edge actions.
+    def __init__(self, frame_shape: tuple[int, int], patch_size: tuple[int, int], mov_scale: int, device=None):
+        super().__init__()
+        fh, fw, = frame_shape
+        ph, pw = patch_size
+        self.fh, self.fw = int(fh), int(fw)
+        self.max_h = int(fh - ph)
+        self.max_w = int(fw - pw)
+
+        eye_dir = torch.tensor([
+            [0., 0.],    # NOOP
+            [1., 0.],    # DOWN
+            [-1., 0.],   # UP
+            [0., 1.],    # RIGHT
+            [0., -1.],   # LEFT
+            [1., 1.],    # DOWN_RIGHT
+            [-1., 1.],   # UP_RIGHT
+            [-1., -1.],  # UP_LEFT
+            [1., -1.],   # DOWN_LEFT
+        ], dtype=torch.int64, device=device)
+        self.register_buffer('eye_dir', eye_dir, persistent=False)
+        self.register_buffer('eye_disp', eye_dir * int(mov_scale), persistent=False)
+
+    def get_pos(self, o: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        y_n = o[:, -2, 0, 0].float()
+        x_n = o[:, -1, 0, 0].float()
+        y = torch.round(y_n * (self.fh - 1)).to(torch.int64).clamp_(0, self.max_h)
+        x = torch.round(x_n * (self.fw - 1)).to(torch.int64).clamp_(0, self.max_w)
+        return y, x
+
+    def valid_mask(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+        dy = self.eye_dir[:, 0]
+        dx = self.eye_dir[:, 1]
+        invalid = (
+            ((y[:, None] <= 0) & (dy[None, :] < 0))
+            | ((y[:, None] >= self.max_h) & (dy[None, :] > 0))
+            | ((x[:, None] <= 0) & (dx[None, :] < 0))
+            | ((x[:, None] >= self.max_x) & (dx[None, :] > 0))
+        )
+        return ~invalid
+
+    def step_pos(self, y: torch.Tensor, x: torch.Tensor, e_act: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        disp = self.eye_disp[e_act]
+        next_y = (y + disp[:, 0]).clamp(0, self.max_h)
+        next_x = (x + disp[:, 1]).clamp(0, self.max_w)
+        return next_y, next_x
+
 class EyePatch(nn.Module):
     """
     nn.Module implementation of taking an unmodified frame, and producing a stack
