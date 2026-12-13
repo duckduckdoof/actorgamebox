@@ -484,7 +484,7 @@ class EyeBoundsHelper(nn.Module):
             ((y[:, None] <= 0) & (dy[None, :] < 0))
             | ((y[:, None] >= self.max_h) & (dy[None, :] > 0))
             | ((x[:, None] <= 0) & (dx[None, :] < 0))
-            | ((x[:, None] >= self.max_x) & (dx[None, :] > 0))
+            | ((x[:, None] >= self.max_w) & (dx[None, :] > 0))
         )
         return ~invalid
 
