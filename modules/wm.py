@@ -515,7 +515,7 @@ class ModWorldModel(nn.Module):
             else:
                 e_valid_mask = None
 
-            a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y, e_valid_mask)
+            a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y, e_valid_mask=e_valid_mask)
             if t >= sh:
                 e = torch.zeros_like(e)
                 stacked_e = torch.zeros_like(stacked_e)
