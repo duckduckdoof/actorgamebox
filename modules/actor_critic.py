@@ -320,7 +320,7 @@ class ModActor(nn.Module):
 
     @torch.no_grad()
     def forward(self, x, temperature=1, e_valid_mask=None):
-        stats = self.get_stats(x, temperature=temperature, e_valid_mask=e_valid_mask)
+        stats = self.get_stats(x, temperature=temperature, full_precision=False, e_valid_mask=e_valid_mask)
         g_sample, e_sample = self.predict(stats)
         return g_sample, e_sample
 
