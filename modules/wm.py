@@ -796,15 +796,24 @@ class ModWorldModelTrainer:
                 center_thresh = sorted_dist[b // 4]
                 border_thresh = sorted_dist[(3 * b) // 4]
 
-                center_w = ((gaze_dist <= center_thresh) & valid.bool()).float()
-                border_w = ((gaze_dist >= border_thresh) & valid.bool()).float()
+                center_w = ((gaze_dist <= center_thresh) & valid.bool()).float()[:256]
+                border_w = ((gaze_dist >= border_thresh) & valid.bool()).float()[:256]
 
-                r_idm_center = (r_batch_clamped * center_w).sum() / center_w.sum().clamp(min=1.0)
-                r_idm_border = (r_batch_clamped * border_w).sum() / border_w.sum().clamp(min=1.0)
+                r_idm_center = (r_batch_clamped[:256] * center_w).sum() / center_w.sum().clamp(min=1.0)
+                r_idm_border = (r_batch_clamped[:256] * border_w).sum() / border_w.sum().clamp(min=1.0)
+
+                # Compute per-transition ctrl_rs on the same batch
+                flat_e = wm.flatten_eye(stacked_e[:256], dtype=y.dtype)
+                ctrl_batch = wm._ctrl_rs(y[:256].detach(), stacked_a[:256], flat_e)
+
+                ctrl_center = (ctrl_batch * center_w).sum() / center_w.sum().clamp(min=1.0)
+                ctrl_border = (ctrl_batch * border_w).sum() / border_w.sum().clamp(min=1.0)
 
                 trans_loss_metrics.update({
                     'r_idm_center': r_idm_center,
                     'r_idm_border': r_idm_border,
+                    'r_ctrl_center': ctrl_center,
+                    'r_ctrl_border': ctrl_border
                 })
 
         # Optimize WM
