@@ -643,10 +643,10 @@ class ModWorldModelTrainer:
         if eval_mode == 'decoder':
             # We only want the first 3-4 channels, ignoring the coordconv channels (if present)
             frames, _, _, channels = wm.obs_space.shape
-            self.decoder_channels = 4 if (channels == 5) or (channels == 6) else 3
+            self.decoder_channels = 4 if channels in (4, 6) else 3
             device = next(wm.parameters()).device
             self.decoder = compile_(nn.Sequential(*nets.transpose_cnn(
-                wm.y_dim, self.decoder_channels * frames, **debug['decoder'], memory_format=torch.channels_last, device=device
+                wm.y_dim, self.decoder_channels, **debug['decoder'], memory_format=torch.channels_last, device=device
             )))
             self.decoder_optim = nets.Optimizer(self.decoder, **debug['optimizer'], total_its=total_its, autocast=autocast)
         elif eval_mode != 'none':
@@ -813,7 +813,7 @@ class ModWorldModelTrainer:
 
         def viz_saccadic(x):
             # View input frames (B, 3/4 Channels, H, W)
-            x = x.float().clamp(0.0, 1.0)
+            x = x[:, :self.decoder_channels].float().clamp(0.0, 1.0)
             if x.shape[1] == 3:
                 return x
             rgb = x[:, :3]
