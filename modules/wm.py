@@ -469,7 +469,7 @@ class ModWorldModel(nn.Module):
         if self.eye_bounds is None:
             return None
         o_proc = self.preprocess(o, dtype=torch.float32)
-        return self.eye_bounds.extract_pos(o_proc)
+        return self.eye_bounds.get_pos(o_proc)
 
     @torch.no_grad
     def get_eye_valid_mask(self, o):
