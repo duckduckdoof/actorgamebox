@@ -16,7 +16,7 @@ env: &game_env
 wm:
   y_dim: 512
   z_dim: 2048
-  intr_mode: sugarl
+  intr_mode: ctrl
 
   encoder:
     channels: 64-128-256-64

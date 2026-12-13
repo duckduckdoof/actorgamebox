@@ -405,7 +405,7 @@ class ModWorldModel(nn.Module):
         self.idyn_predictor = compile_(nets.VectorMLP(2 * y_dim + self.single_e_dim, self.single_g_dim, **idyn_predictor, device=device))
 
         # predictors for action controllability
-        self.ensemble_predictor = compile_(nets.BatchedEnsembleModule(y_dim, a_dim, 512, num_heads=5, device=device))
+        # self.ensemble_predictor = compile_(nets.BatchedEnsembleModule(y_dim, a_dim, 512, num_heads=5, device=device))
 
         self.contrastive = contrastive
         self.sim_coef = sim_coef
@@ -431,8 +431,8 @@ class ModWorldModel(nn.Module):
     def transition_modules(self):
         return (self.trans_predictor, self.idyn_predictor)
 
-    def ensemble_modules(self):
-        return (self.ensemble_predictor,)
+    # def ensemble_modules(self):
+    #     return (self.ensemble_predictor,)
 
     @torch.no_grad()
     def preprocess(self, o, dtype=None):
@@ -479,7 +479,7 @@ class ModWorldModel(nn.Module):
         o_proc = self.preprocess(o, dtype=torch.float32)
         return self.eye_bounds.get_pos(o_proc)
 
-    @torch.no_grad
+    @torch.no_grad()
     def get_eye_valid_mask(self, o):
         eye_pos = self.extract_eye_pos(o)
         if eye_pos is None:
@@ -531,7 +531,7 @@ class ModWorldModel(nn.Module):
         cf_deltas = self.trans_predictor(cf_inp).reshape(num_probes, b, -1)
 
         # Get the mean variance across B on K
-        ctrl_var = cf_deltas.var(dim=0, unbiased=False).mean(dim=-1)
+        ctrl_var = cf_deltas.float().var(dim=0, unbiased=False).mean(dim=-1)
         if use_std:
             return ctrl_var.clamp_min(1e-8).sqrt()
         return ctrl_var
@@ -574,8 +574,8 @@ class ModWorldModel(nn.Module):
             next_y = y + self.trans_predictor(inp)
 
             # Ensemble prediction rewards for intrinsic reward
-            g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
             if self.intr_mode == 'sugarl':
+                g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
                 intr_r = self._ctrl_rs(y, stacked_a, flat_e)
@@ -680,7 +680,7 @@ class ModWorldModelTrainer:
 
         self.repr_optim = nets.Optimizer(nn.ModuleList(wm.representation_modules()), **repr_optim, total_its=total_its, autocast=autocast)
         self.trans_optim = nets.Optimizer(nn.ModuleList(wm.transition_modules()), **trans_optim, total_its=total_its, autocast=autocast)
-        self.ensemble_optim = nets.Optimizer(nn.ModuleList(wm.ensemble_modules()), **ensemble_optim, total_its=total_its, autocast=autocast)
+        # self.ensemble_optim = nets.Optimizer(nn.ModuleList(wm.ensemble_modules()), **ensemble_optim, total_its=total_its, autocast=autocast)
 
         self.init_steps = init_steps
         self.eval_mode = eval_mode
@@ -742,8 +742,8 @@ class ModWorldModelTrainer:
                     y = wm.encoder(o)
                     next_y = wm.encoder(next_o)
 
-            cont_mask = (1 - next_term.float()).reshape(-1)
-            ensemble_loss, ensemble_metrics = wm.ensemble_predictor.loss(y.detach(), flat_a, flat_e, next_y, cont_mask)
+            # cont_mask = (1 - next_term.float()).reshape(-1)
+            # ensemble_loss, ensemble_metrics = wm.ensemble_predictor.loss(y.detach(), flat_a, flat_e, next_y, cont_mask)
             trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
 
             # Add idyn+action prediction training
@@ -810,8 +810,8 @@ class ModWorldModelTrainer:
         # Optimize WM
         self.repr_optim.step(repr_loss, self.batch_size, it)
         self.trans_optim.step(trans_loss, self.batch_size, it)
-        self.ensemble_optim.step(ensemble_loss, self.batch_size, it)
-        metrics = {**repr_loss_metrics, **trans_loss_metrics, **ensemble_metrics}
+        # self.ensemble_optim.step(ensemble_loss, self.batch_size, it)
+        metrics = {**repr_loss_metrics, **trans_loss_metrics}
         return metrics, y
 
     def _optimize_decoder(self, o, y, it):
