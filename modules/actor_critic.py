@@ -360,9 +360,11 @@ class ModActorCriticTrainer:
     """ Trainer for AC """
 
     def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
-                gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup,
-                init_e_entropy, target_e_ratio, target_e_entropy, alpha_e_min, alpha_e_max, alpha_e_lr,
-                intr_coef, target_decay, target_returns, target_coef, target_every,
+                gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup, init_e_entropy,
+                target_e_ratio_start, target_e_ratio_end, target_e_entropy, 
+                e_anneal_start, e_anneal_end, alpha_e_min, alpha_e_max, alpha_e_lr,
+                intr_coef, intr_scale, sacc_cost_coef,
+                target_decay, target_returns, target_coef, target_every,
                 *, total_its, rng, autocast, compile_):
 
         self.policy = policy
@@ -379,13 +381,19 @@ class ModActorCriticTrainer:
         self.g_entropy_coef = g_entropy_coef
         self.g_warmup = g_warmup
         self.intr_coef = intr_coef
+        self.intr_scale = intr_scale
+        self.sacc_cost_coef = sacc_cost_coef
 
         # We now have a learnable parameter for the eye head entropy coefficient.
         # This is to prevent the extremely sensitive tradeoff behavior of:
         #   1. high entropy: no real learned behavior
         #   2. low entropy:  overfitting bad gaze behavior
-        self.target_e_ratio = target_e_ratio
+        self.target_e_ratio = target_e_ratio_start
+        self.target_e_ratio_start = target_e_ratio_start
+        self.target_e_ratio_end = target_e_ratio_end
         self.target_e_entropy = target_e_entropy
+        self.e_anneal_start = e_anneal_start
+        self.e_anneal_end = e_anneal_end
         self.log_alpha_e_min = math.log(alpha_e_min)
         self.log_alpha_e_max = math.log(alpha_e_max)
         device = next(policy.parameters()).device
@@ -414,6 +422,12 @@ class ModActorCriticTrainer:
         self.autocast = autocast
 
         self._optimize = compile_(self._optimize)
+
+    def _get_target_e_ratio(self, step):
+        if step <= self.e_anneal_start:
+            return self.target_e_ratio_start
+        frac = min(1.0, (step - self.e_anneal_start) / max(1, self.e_anneal_end - self.e_anneal_start))
+        return self.target_e_ratio_start + frac * (self.target_e_ratio_end - self.target_e_ratio_start)
 
     def _optimize(
             self, 
@@ -536,15 +550,22 @@ class ModActorCriticTrainer:
                 self.lmbda
             )
 
+            # Saccade penalty
+            scaled_rs_intr = next_rs_intr * self.intr_scale
+            r_scale = seq_masks.mean(scaled_rs_intr).detach().clamp(1e-6)
+            move_mask = (es_ != 0).to(scaled_rs_intr.dtype)
+            sacc_penalty = (self.sacc_cost_coef * r_scale) * move_mask
+            shaped_rs_intr = scaled_rs_intr - sacc_penalty
+
             rets_intr = utils.lamdba_return(
-                next_rs_intr, 
+                shaped_rs_intr, 
                 next_vs_intr, 
                 next_gammas_intr, 
                 self.lmbda
             )
             # SHORT HORIZON EYE UPDATES
             rets_intr_e = utils.lamdba_return(
-                next_rs_intr[:sh],
+                shaped_rs_intr[:sh],
                 next_vs_intr[:sh],
                 next_gammas_intr[:sh],
                 self.lmbda
@@ -599,6 +620,8 @@ class ModActorCriticTrainer:
                 'extrinsic_returns': seq_masks.mean(rets_extr),
                 'intrinsic_returns': seq_masks.mean(rets_intr),
                 'terminals': next_terms.float().mean(),
+                'eye_move_rate': eye_seq_masks.mean(move_mask),
+                'sacc_penalty': eye_seq_masks.mean(sacc_penalty),
                 'imag_rew_t0': next_rs_extr[0].mean(),        # Step-1 prediction (catches real-state bias)
                 'imag_rew_mid': next_rs_extr[len(next_rs_extr) // 2].mean(),
                 'imag_rew_end': next_rs_extr[-1].mean(),      # Final horizon step (catches late drift)
@@ -612,11 +635,13 @@ class ModActorCriticTrainer:
             if e_valid_masks is not None:
                 e_valid_mask = utils.flatten_seq(e_valid_masks)
                 valid_counts = e_valid_masks.sum(dim=-1).float().reshape_as(eye_seq_masks.values)
+                self.target_e_ratio = self._get_target_e_ratio(it)
                 target_h_seq = self.target_e_ratio * torch.log(valid_counts)
                 target_h_e = eye_seq_masks.mean(target_h_seq).float()
 
                 batch_metrics['eye_valid_actions'] = eye_seq_masks.mean(valid_counts)
                 batch_metrics['target_e_entropy'] = target_h_e
+                batch_metrics['target_e_ratio'] = self.target_e_ratio
             else:
                 e_valid_mask = None
                 target_h_e = self.target_e_entropy
