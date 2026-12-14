@@ -666,7 +666,7 @@ class ModWorldModel(nn.Module):
 
 class ModWorldModelTrainer:
 
-    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim, ensemble_optim, 
+    def __init__(self, wm, replay_buffer, batch_size, augmentation, repr_optim, trans_optim, 
                 debug, init_steps, eval_mode, total_its, rng, *, autocast, compile_):
 
         if eval_mode not in ('none', 'decoder'):
