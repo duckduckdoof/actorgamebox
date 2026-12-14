@@ -409,10 +409,10 @@ class EyePatchWrapper(gym.Wrapper):
         assert self.frame_size ==  self.frame.shape[:2]
 
         # Get initial patch position
-        # self.patch_pos = self._rand_patch_pos()
+        self.patch_pos = self._rand_patch_pos()
         # NOOP CENTER TEST
-        y, x = self._get_bounds()
-        self.patch_pos = (int(y/2), int(x/2))
+        # y, x = self._get_bounds()
+        # self.patch_pos = (int(y/2), int(x/2))
 
         if not self._in_bounds(self.patch_pos[0], self.patch_pos[1]):
             raise ValueError(f"Initial position {self.patch_pos} must be within bounds: {self._get_bounds()}")

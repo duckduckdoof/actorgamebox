@@ -475,8 +475,6 @@ class ModAgent(nn.Module):
                 dtype=torch.long,
                 device=cont_mask.device
             )
-        # NOOP CENTER TEST
-        e = torch.zeros_like(e)
 
         next_state, stacked_a, stacked_e = self._advance_state(state, cont_mask, a, e)
         return a, stacked_a, e, stacked_e, next_state
@@ -484,8 +482,6 @@ class ModAgent(nn.Module):
     def act(self, state, cont_mask, x, temperature=1, e_valid_mask=None):
         # Action decided by the actor-critic policy
         a, e = self.policy(x, temperature=temperature, e_valid_mask=e_valid_mask)
-        # NOOP CENTER TEST
-        e = torch.zeros_like(e)
 
         next_state, stacked_a, stacked_e, = self._advance_state(state, cont_mask, a, e)
         return a, stacked_a, e, stacked_e, next_state

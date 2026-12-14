@@ -280,16 +280,18 @@ class ModActor(nn.Module):
 
     def __init__(self, x_dim, a_dim, e_dim, dims, norm, act, init, out_init, device=None):
         super().__init__()
-        modules, backbone_dim = nets.mlp(x_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
-        self.share = nn.Sequential(*modules)
-        self.g_head = nets.init_(nn.Linear(backbone_dim, a_dim, bias=True, device=device), out_init)
-        self.e_head = nets.init_(nn.Linear(backbone_dim, e_dim, bias=True, device=device), out_init)
+        g_modules, g_backbone_dim = nets.mlp(x_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
+        e_modules, e_backbone_dim = nets.mlp(x_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
+        g_end = nets.init_(nn.Linear(g_backbone_dim, a_dim, bias=True, device=device), out_init)
+        e_end = nets.init_(nn.Linear(e_backbone_dim, e_dim, bias=True, device=device), out_init)
+        g_modules.append(g_end)
+        e_modules.append(e_end)
+        self.g_head = nn.Sequential(*g_modules)
+        self.e_head = nn.Sequential(*e_modules)
 
     def get_stats(self, inp, temperature=1, full_precision=False, e_valid_mask=None):
-        x = self.share(inp)
-
         # Game action stats
-        g_logits = self.g_head(x)
+        g_logits = self.g_head(inp)
         if full_precision:
             g_logits = g_logits.type(torch.float32)
         if temperature != 1:
@@ -298,7 +300,7 @@ class ModActor(nn.Module):
         g_probs = torch.exp(g_log_probs)
 
         # Eye action stats
-        e_logits = self.e_head(x)
+        e_logits = self.e_head(inp)
         if full_precision:
             e_logits = e_logits.type(torch.float32)
         if temperature != 1:
@@ -462,7 +464,7 @@ class ModActorCriticTrainer:
             #     actor_e_loss = torch.zeros_like(reinf_e_loss)
             # else:
             # NOOP TEST
-            actor_e_loss = 0.0 * (reinf_e_loss + alpha_e * entr_e_loss)
+            actor_e_loss = reinf_e_loss + alpha_e * entr_e_loss
 
             metrics = {
                 'game_reinforce_loss': reinf_g_loss,
