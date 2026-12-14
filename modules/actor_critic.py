@@ -460,11 +460,10 @@ class ModActorCriticTrainer:
             actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
 
             # Play with this limit, to take advantage of the eye exploration (but not too much).
-            # if it <= self.g_warmup:
-            #     actor_e_loss = torch.zeros_like(reinf_e_loss)
-            # else:
-            # NOOP TEST
-            actor_e_loss = reinf_e_loss + alpha_e * entr_e_loss
+            if it <= self.g_warmup:
+                actor_e_loss = torch.zeros_like(reinf_e_loss)
+            else:
+                actor_e_loss = reinf_e_loss + alpha_e * entr_e_loss
 
             metrics = {
                 'game_reinforce_loss': reinf_g_loss,
