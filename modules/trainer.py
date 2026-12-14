@@ -245,7 +245,7 @@ class ModTrainer:
         next_o, next_r, next_term, next_trunc, _ = env.step(action)
         cont_o = next_o
         if next_term or next_trunc:
-            cont_o, _ = env.reset(seed=self.seed)
+            cont_o, _ = env.reset()
         next_r, next_term, next_trunc, next_o = self.replay_buffer.step(
             stacked_a, stacked_e, next_o, next_r, next_term, next_trunc, cont_o
         )
