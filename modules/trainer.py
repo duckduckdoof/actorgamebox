@@ -303,7 +303,10 @@ class ModTrainer:
                 **replay_buffer.get_stats(),
                 'train_time': self.train_time,
                 'wm_time': self.wm_time,
-                'agent_time': self.agent_time
+                'agent_time': self.agent_time,
+                'alloc': torch.cuda.memory_allocated() / 1024**2,
+                'max_alloc': torch.cuda.max_memory_allocated() / 1024**2,
+                'max_res': torch.cuda.max_memory_reserved() / 1024**2
             }
             metrics.update({f"stats/{k}": v for k, v in stats.items()})
             metrics.update({f"wm/{k}": v for k, v in self.wm_agg.aggregate().items()})
