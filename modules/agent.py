@@ -421,7 +421,8 @@ class ModAgentState:
     def map(self, fn):
         """ Apply a function to the state, element-wise """
         action_stack = utils.map_structure(fn, self.action_stack)
-        return ModAgentState(action_stack)
+        eye_step = None if self.eye_step is None else utils.map_structure(fn, self.eye_step)
+        return ModAgentState(action_stack, eye_step)
 
 class ModAgent(nn.Module):
     """ Policy wrapper for agent state """
