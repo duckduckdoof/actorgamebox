@@ -504,7 +504,7 @@ class ModWorldModel(nn.Module):
         r_idm = idyn_logp.gather(-1, idx).squeeze(-1) - ap_logp.gather(-1, idx).squeeze(-1)
         return r_idm.clamp(min=0.0, max=math.log(self.single_g_dim))
 
-    def _ctrl_rs(self, y, stacked_a, flat_e, num_probes=5, use_std=True):
+    def _ctrl_rs(self, y, norm_eye_pos, stacked_a, flat_e, num_probes=5, use_std=True):
         """
         Replaces ensemble predictor rewards.
 
@@ -527,10 +527,11 @@ class ModWorldModel(nn.Module):
         # Flatten back to [K*B, stack] to fit the original size for prediction
         flat_cf_a = self.flatten_actions(cf_stacked_a.reshape(num_probes * b, -1), dtype=y.dtype)
         y_exp = y.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
+        pos_exp = norm_eye_pos.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
         e_exp = flat_e.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
 
         # Make prediction with flattened y, a, e; then reshape back to [K, B, ...]
-        cf_inp = torch.cat([y_exp, flat_cf_a, e_exp], dim=-1)
+        cf_inp = torch.cat([y_exp, pos_exp, flat_cf_a, e_exp], dim=-1)
         cf_deltas = self.trans_predictor(cf_inp).reshape(num_probes, b, -1)
 
         # Get the mean variance across B on K
@@ -592,7 +593,7 @@ class ModWorldModel(nn.Module):
                 g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
-                intr_r = self._ctrl_rs(y, stacked_a, flat_e)
+                intr_r = self._ctrl_rs(y, norm_eye_pos, stacked_a, flat_e)
             else:
                 raise ValueError(f"Unknown intr_mode: {self.intr_mode}. Only 'sugarl' and 'ctrl' allowed.")
 
@@ -833,7 +834,7 @@ class ModWorldModelTrainer:
 
                 # Compute per-transition ctrl_rs on the same batch
                 flat_e = wm.flatten_eye(stacked_e[:256], dtype=y.dtype)
-                ctrl_batch = wm._ctrl_rs(y[:256].detach(), stacked_a[:256], flat_e)
+                ctrl_batch = wm._ctrl_rs(y[:256].detach(), norm_eye_pos[:256], stacked_a[:256], flat_e)
 
                 ctrl_center = (ctrl_batch * center_w).sum() / center_w.sum().clamp(min=1.0)
                 ctrl_border = (ctrl_batch * border_w).sum() / border_w.sum().clamp(min=1.0)
