@@ -359,7 +359,8 @@ class WorldModelTrainer:
 class ModWorldModel(nn.Module):
     """ World model for the actor, of the environment """
 
-    def __init__(self, obs_space, stack_act_space, stack_eye_space, y_dim, z_dim, intr_mode, encoder, projector, predictor,
+    def __init__(self, obs_space, stack_act_space, stack_eye_space, eye_cadence, 
+                 y_dim, z_dim, intr_mode, encoder, projector, predictor,
                 trans_predictor, rew_predictor, term_predictor, idyn_predictor, contrastive, sim_coef, var_coef, cov_coef,
                 rew_coef, term_coef, eye_bounds_cfg, *, compile_, device=None):
         super().__init__()

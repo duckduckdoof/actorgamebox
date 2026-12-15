@@ -265,9 +265,10 @@ class ModActorCriticPolicy(nn.Module):
         acts = self.actor(x, temperature=temperature, e_valid_mask=e_valid_mask)
         return acts
 
-    def create_trainer(self, config, *, total_its, rng, autocast, compile_):
+    def create_trainer(self, eye_cadence, config, *, total_its, rng, autocast, compile_):
         return ModActorCriticTrainer(
             self,
+            eye_cadence,
             **config,
             total_its=total_its,
             rng=rng,
@@ -361,7 +362,7 @@ class ModActor(nn.Module):
 class ModActorCriticTrainer:
     """ Trainer for AC """
 
-    def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
+    def __init__(self, eye_cadence, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
                 gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup, init_e_entropy,
                 target_e_ratio_start, target_e_ratio_end, target_e_entropy, 
                 e_anneal_start, e_anneal_end, alpha_e_min, alpha_e_max, alpha_e_lr,
@@ -407,6 +408,8 @@ class ModActorCriticTrainer:
             )
         )
         self.alpha_e_optim = torch.optim.Adam([self.log_alpha_e], lr=alpha_e_lr)
+
+        self.eye_cadence = eye_cadence
 
         if target_decay < 1 and target_every > 0:
             self.has_target = True

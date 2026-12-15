@@ -1,4 +1,5 @@
 action_stack: 4
+eye_cadence: 4
 
 env: &game_env
   full_action_space: false
@@ -201,11 +202,11 @@ trainer:
       # SUGARL configs
       init_e_entropy: 2e-2
       target_e_ratio_start: 0.75
-      target_e_ratio_end: 0.45
+      target_e_ratio_end: 0.20
       target_e_entropy: 1.65
       e_anneal_start: 15000
       e_anneal_end: 45000
-      alpha_e_min: 8e-3
+      alpha_e_min: 1e-3
       alpha_e_max: 0.2
       alpha_e_lr: 1e-4
       intr_coef: 1.0

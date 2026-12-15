@@ -417,7 +417,7 @@ class SaccAgentTrainer:
 class ModAgent(nn.Module):
     """ Policy wrapper for agent state """
 
-    def __init__(self, act_policy, single_action_space, eye_space, action_stack):
+    def __init__(self, act_policy, single_action_space, eye_space, eye_cadence, action_stack):
         super().__init__()
         self.policy = act_policy
         self.act_stack = action_stack
@@ -426,6 +426,7 @@ class ModAgent(nn.Module):
 
         self.eye_space = eye_space
         self.stack_eye_space = gym.vector.utils.batch_space(eye_space, action_stack)
+        self.eye_cadence = eye_cadence
 
     @torch.no_grad()
     def start(self):
@@ -488,8 +489,8 @@ class ModAgent(nn.Module):
 
 class ModAgentTrainer:
 
-    def __init__(self, env_select, game, agent, world_model, replay_buffer, batch_size, horizon, 
-                policy_trainer,
+    def __init__(self, env_select, game, agent, world_model, replay_buffer, eye_cadence, 
+                batch_size, horizon, policy_trainer,
                 eval_env, eval_num_parallel, eval_temperature, eval_epsilon, eval_episodes,
                 final_eval_episodes, eval_mode, *, total_its, rng, autocast, compile_=None):
         if eval_mode not in ('none', 'final', 'all'):
@@ -513,6 +514,7 @@ class ModAgentTrainer:
             self.eval_collector = utils.ModEpisodeCollector(eval_env_id, eval_env_wrappers, eval_env_kwargs, eval_num_parallel)
 
         self.policy_trainer = agent.policy.create_trainer(
+            eye_cadence,
             policy_trainer,
             total_its=total_its,
             rng=rng,

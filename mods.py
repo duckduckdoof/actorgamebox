@@ -103,6 +103,8 @@ def main(game=ROM.Pong_NoFrameskip):
     a_dim = game_action_space.n
     e_dim = eye_action_space.n
 
+    eye_cadence = config.eye_cadence
+
     eye_bounds_cfg = {
         'frame_shape': env.get_wrapper_attr('frame_size'),
         'patch_size': env.get_wrapper_attr('patch_size'),
@@ -121,12 +123,14 @@ def main(game=ROM.Pong_NoFrameskip):
         policy, 
         game_action_space, 
         eye_action_space, 
+        eye_cadence,
         config.action_stack
     )
     wm = ModWorldModel(
         env.observation_space, 
         agent.stack_act_space, 
         agent.stack_eye_space,
+        eye_cadence,
         **config.wm, 
         eye_bounds_cfg=eye_bounds_cfg,
         compile_=compile_, 
@@ -141,6 +145,7 @@ def main(game=ROM.Pong_NoFrameskip):
         wm,
         agent,
         seed,
+        eye_cadence,
         **config.trainer,
         wm_eval=config.wm_eval,
         agent_eval=config.agent_eval,
