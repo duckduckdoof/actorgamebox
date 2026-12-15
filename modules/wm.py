@@ -659,7 +659,7 @@ class ModWorldModel(nn.Module):
         }
         return repr_loss, metrics, yt, next_yt
 
-    def transition_loss(self, y, flat_a, flat_e, next_y):
+    def transition_loss(self, y, flat_a, flat_e, next_y, cur_e=None):
         """ Transition loss for model """
         inp = torch.cat([y, flat_a, flat_e], -1)
 
@@ -675,6 +675,26 @@ class ModWorldModel(nn.Module):
                 torch.linalg.vector_norm(next_y, dim=-1).mean()) / 2,
             'transition_mae': F.l1_loss(pred_y, next_y)
         }
+
+        if cur_e is not None:
+            with torch.no_grad():
+                per_sample_trans = F.mse_loss(pred_y, next_y, reduction='none').mean(dim=-1)
+                per_sample_y_mse = F.mse_loss(y, next_y, reduction='none').mean(dim=-1)
+
+                is_sacc = (cur_e != 0).float()
+                is_fix = 1.0 - is_sacc
+
+                sacc_count = is_sacc.sum().clamp(min=1.0)
+                fix_count = is_fix.sum().clamp(min=1.0)
+
+                metrics.update({
+                    'transition_loss_fix': (per_sample_trans * is_fix).sum() / fix_count,
+                    'transition_loss_sacc': (per_sample_trans * is_sacc).sum() / sacc_count,
+                    'y_mse_fix': (per_sample_y_mse * is_fix).sum() / fix_count,
+                    'y_mse_sacc': (per_sample_y_mse * is_sacc).sum() / sacc_count,
+                    'sacc_branch_frac': is_sacc.mean()
+                })
+
         return trans_loss, metrics
 
 class ModWorldModelTrainer:
@@ -757,7 +777,8 @@ class ModWorldModelTrainer:
 
             # cont_mask = (1 - next_term.float()).reshape(-1)
             # ensemble_loss, ensemble_metrics = wm.ensemble_predictor.loss(y.detach(), flat_a, flat_e, next_y, cont_mask)
-            trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y)
+            # Get the last eye action and pass to the transition loss
+            trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y, cur_e=stacked_e[..., -1])
 
             # Add idyn+action prediction training
             idyn_yt = yt.detach()
