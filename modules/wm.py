@@ -380,7 +380,7 @@ class ModWorldModel(nn.Module):
 
         self.eye_cadence = eye_cadence
 
-        pos_freqs = (2.0 ** torch.arange(num_pos_freqs, dtype=torch.float32)) * (0.5 * math.pi)
+        pos_freqs = (2.0 ** torch.arange(num_pos_freqs, dtype=torch.float32, device=device)) * (0.5 * math.pi)
         self.register_buffer('pos_freqs', pos_freqs)
         self.eye_pos_dim = 2 + 4 * num_pos_freqs
 
