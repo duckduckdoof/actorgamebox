@@ -508,7 +508,7 @@ class ModActorCriticTrainer:
         self.critic_optim.step(critic_loss, batch_size, it)
         return metrics
 
-    def train(self, it, xs, final_x, as_, es_, next_rs_extr, next_rs_intr, next_terms, e_valid_masks=None):
+    def train(self, it, xs, final_x, as_, es_, next_rs_extr, next_rs_intr, next_terms, e_valid_masks=None, eye_decision_mask=None):
         policy = self.policy
         return_norm_extr = self.return_norm_extr
         return_norm_intr = self.return_norm_intr
@@ -606,6 +606,11 @@ class ModActorCriticTrainer:
 
             eye_mask_vals = seq_masks.values.clone()
             eye_mask_vals[sh:] = 0
+
+            if eye_decision_mask is not None:
+                eye_dec = eye_decision_mask.reshape_as(eye_mask_vals).to(eye_mask_vals.dtype)
+                eye_mask_vals = eye_mask_vals * eye_dec
+
             eye_seq_masks = utils.get_mask(eye_mask_vals)
 
             # We now pass adv_intr_e, instead of adv_intr to the eye so we don't hallucinate on too many imagined steps.

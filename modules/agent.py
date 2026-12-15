@@ -575,7 +575,7 @@ class ModAgentTrainer:
                         torch.cat([start_eye_pos[1], rem_x], 0)
                     )
 
-            ys, as_, _, es_, _, e_valid_masks, next_ys, next_rs, intr_rs, next_terms = wm.imagine(agent, self.horizon, start_y, start_eye_pos=start_eye_pos)
+            ys, as_, _, es_, _, e_valid_masks, next_ys, next_rs, intr_rs, next_terms, is_eye_step = wm.imagine(agent, self.horizon, start_y, start_eye_pos=start_eye_pos)
 
             ys = torch.stack(ys, 0)
             as_ = torch.stack(as_, 0)
@@ -584,8 +584,9 @@ class ModAgentTrainer:
             next_terms = torch.stack(next_terms, 0)
             next_rs = torch.stack(next_rs, 0)
             intr_rs = torch.stack(intr_rs, 0)
+            eye_decision_mask = torch.stack(is_eye_step, 0)
 
-        p_metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, es_, next_rs, intr_rs, next_terms, e_valid_masks)
+        p_metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, es_, next_rs, intr_rs, next_terms, e_valid_masks, eye_decision_mask)
         return p_metrics
 
     @torch.no_grad()
