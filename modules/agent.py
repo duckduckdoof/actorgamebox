@@ -502,9 +502,9 @@ class ModAgent(nn.Module):
         next_state, stacked_a, e, stacked_e = self._advance_state(state, cont_mask, a, e)
         return a, stacked_a, e, stacked_e, next_state
 
-    def act(self, state, cont_mask, x, temperature=1, e_valid_mask=None):
+    def act(self, state, cont_mask, x, temperature=1, e_valid_mask=None, pos_emb=None):
         # Action decided by the actor-critic policy
-        a, e = self.policy(x, temperature=temperature, e_valid_mask=e_valid_mask)
+        a, e = self.policy(x, temperature=temperature, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
 
         next_state, stacked_a, e, stacked_e, = self._advance_state(state, cont_mask, a, e)
         return a, stacked_a, e, stacked_e, next_state
@@ -576,7 +576,7 @@ class ModAgentTrainer:
                         torch.cat([start_eye_pos[1], rem_x], 0)
                     )
 
-            ys, as_, _, es_, _, e_valid_masks, next_ys, next_rs, intr_rs, next_terms, is_eye_step = wm.imagine(agent, self.horizon, start_y, start_eye_pos=start_eye_pos)
+            ys, as_, _, es_, _, e_valid_masks, next_ys, next_rs, intr_rs, next_terms, is_eye_step, pos_embs_, next_pos_embs = wm.imagine(agent, self.horizon, start_y, start_eye_pos=start_eye_pos)
 
             ys = torch.stack(ys, 0)
             as_ = torch.stack(as_, 0)
@@ -586,8 +586,10 @@ class ModAgentTrainer:
             next_rs = torch.stack(next_rs, 0)
             intr_rs = torch.stack(intr_rs, 0)
             eye_decision_mask = torch.stack(is_eye_step, 0)
+            pos_embs = None if pos_embs_[0] is None else torch.stack(pos_embs_, 0)
+            final_pos_emb = next_pos_embs[-1]
 
-        p_metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, es_, next_rs, intr_rs, next_terms, e_valid_masks, eye_decision_mask)
+        p_metrics = self.policy_trainer.train(it, ys, next_ys[-1], as_, es_, next_rs, intr_rs, next_terms, e_valid_masks, eye_decision_mask, pos_embs=pos_embs, final_pos_emb=final_pos_emb)
         return p_metrics
 
     @torch.no_grad()
@@ -619,12 +621,17 @@ class ModAgentTrainer:
                 n = os.shape[0]
                 o = torch.as_tensor(os, device=device)
                 y = wm.encode(o)
+
+                eye_y, eye_x = wm.extract_eye_pos(o)
+                norm_eye_pos = wm.eye_bounds.norm_pos(eye_y, eye_x, dtype=y.dtype)
+                pos_emb = wm.eye_bounds.encode_eye_pos(norm_eye_pos)
+
                 e_valid_mask = wm.get_eye_valid_mask(o)
                 cont_mask = utils.get_mask(torch.ones(n, dtype=torch.bool, device=device))
                 if rng.random() < self.eval_eps:
                     a, _, e, _, state = agent.act_random(state, cont_mask, rng, e_valid_mask)
                 else:
-                    a, _, e, _, state = agent.act(state, cont_mask, y, temperature=self.eval_temp, e_valid_mask=e_valid_mask)
+                    a, _, e, _, state = agent.act(state, cont_mask, y, temperature=self.eval_temp, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
                 a_cpu = a.cpu().numpy()
                 e_cpu = e.cpu().numpy()
                 return a_cpu, e_cpu, state

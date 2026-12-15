@@ -564,6 +564,12 @@ class ModWorldModel(nn.Module):
         agent_state = agent.start(eye_step=eye_step)
         cont_mask = start_cont_mask
         eye_pos = start_eye_pos
+        if eye_pos is not None:
+            norm_eye_pos = self.eye_bounds.norm_pos(eye_pos[0], eye_pos[1], y.dtype)
+            pos_emb = self.encode_eye_pos(norm_eye_pos)
+        else:
+            norm_eye_pos = None
+            pos_emb = None
         history = []
 
 
@@ -582,7 +588,7 @@ class ModWorldModel(nn.Module):
                 cur_eye_step = cont_mask.apply(cur_eye_step)
             is_eye_step = (cur_eye_step % self.eye_cadence) == 0
 
-            a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y, e_valid_mask=e_valid_mask)
+            a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
 
             if t >= sh:
                 e = torch.zeros_like(e)
@@ -590,9 +596,13 @@ class ModWorldModel(nn.Module):
                 is_eye_step = torch.zeros_like(is_eye_step)
 
             if eye_pos is not None:
-                norm_eye_pos = self.eye_bounds.norm_pos(eye_pos[0], eye_pos[1], y.dtype)
-                pos_emb = self.encode_eye_pos(norm_eye_pos)
-                eye_pos = self.eye_bounds.step_pos(eye_pos[0], eye_pos[1], e)
+                next_eye_pos = self.eye_bounds.step_pos(eye_pos[0], eye_pos[1], e)
+                next_norm_eye_pos = self.eye_bounds.norm_pos(next_eye_pos[0], next_eye_pos[1], y.dtype)
+                next_pos_emb = self.encode_eye_pos(next_norm_eye_pos)
+            else:
+                next_eye_pos = None
+                next_norm_eye_pos = None
+                next_pos_emb = None
 
             flat_a = self.flatten_actions(stacked_a, dtype=y.dtype)
             flat_e = self.flatten_eye(stacked_e, dtype=y.dtype)
@@ -614,12 +624,15 @@ class ModWorldModel(nn.Module):
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
-            history.append([y, a, stacked_a, e, stacked_e, e_valid_mask, next_y, next_r, intr_r, next_term, is_eye_step])
+            history.append([y, a, stacked_a, e, stacked_e, e_valid_mask, next_y, next_r, intr_r, next_term, is_eye_step, pos_emb, next_pos_emb])
 
             next_cont_mask = utils.get_mask(1 - next_term.float())
             y = next_cont_mask.apply(next_y)
             agent_state = next_agent_state
             cont_mask = next_cont_mask
+            eye_pos = next_eye_pos
+            norm_eye_pos = next_norm_eye_pos
+            pos_emb = next_pos_emb
 
         return tuple(map(tuple, zip(*history)))
 

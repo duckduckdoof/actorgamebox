@@ -254,15 +254,17 @@ class ReturnNorm(nn.Module):
 class ModActorCriticPolicy(nn.Module):
     """ Actor-Critic for discrete action spaces (atari) """
 
-    def __init__(self, x_dim, a_dim, e_dim, actor, critic, *, compile_, device=None):
+    def __init__(self, x_dim, a_dim, e_dim, actor, critic, *, compile_, eye_pos_dim=0, device=None):
         super().__init__()
-        self.actor = compile_(ModActor(x_dim, a_dim, e_dim, **actor, device=device))
-        self.critic = compile_(nets.DualHeadScalarMLP(x_dim, **critic, device=device))
+        # We now incorporate eye position in the actor+critic
+        self.eye_pos_dim = eye_pos_dim
+        self.actor = compile_(ModActor(x_dim, a_dim, e_dim, **actor, eye_pos_dim=eye_pos_dim, device=device))
+        self.critic = compile_(nets.DualHeadScalarMLP(x_dim + eye_pos_dim, **critic, device=device))
 
     @torch.no_grad()
-    def forward(self, x, temperature=1, e_valid_mask=None):
+    def forward(self, x, temperature=1, e_valid_mask=None, pos_emb=None):
         assert not self.actor.training
-        acts = self.actor(x, temperature=temperature, e_valid_mask=e_valid_mask)
+        acts = self.actor(x, temperature=temperature, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
         return acts
 
     def create_trainer(self, config, *, eye_cadence, total_its, rng, autocast, compile_):
@@ -279,10 +281,11 @@ class ModActorCriticPolicy(nn.Module):
 class ModActor(nn.Module):
     """ Actor for discrete action spaces (atari) """
 
-    def __init__(self, x_dim, a_dim, e_dim, dims, norm, act, init, out_init, device=None):
+    def __init__(self, x_dim, a_dim, e_dim, dims, norm, act, init, out_init, eye_pos_dim=0, device=None):
         super().__init__()
+        self.eye_pos_dim = eye_pos_dim
         g_modules, g_backbone_dim = nets.mlp(x_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
-        e_modules, e_backbone_dim = nets.mlp(x_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
+        e_modules, e_backbone_dim = nets.mlp(x_dim + eye_pos_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
         g_end = nets.init_(nn.Linear(g_backbone_dim, a_dim, bias=True, device=device), out_init)
         e_end = nets.init_(nn.Linear(e_backbone_dim, e_dim, bias=True, device=device), out_init)
         g_modules.append(g_end)
@@ -290,7 +293,7 @@ class ModActor(nn.Module):
         self.g_head = nn.Sequential(*g_modules)
         self.e_head = nn.Sequential(*e_modules)
 
-    def get_stats(self, inp, temperature=1, full_precision=False, e_valid_mask=None):
+    def get_stats(self, inp, temperature=1, full_precision=False, e_valid_mask=None, pos_emb=None):
         # Game action stats
         g_logits = self.g_head(inp)
         if full_precision:
@@ -301,7 +304,14 @@ class ModActor(nn.Module):
         g_probs = torch.exp(g_log_probs)
 
         # Eye action stats
-        e_logits = self.e_head(inp)
+        if self.eye_pos_dim > 0:
+            if pos_emb is None:
+                raise ValueError("pos_emb is required when eye_pos_dim > 0")
+            e_inp = torch.cat([inp, pos_emb.to(inp.dtype)], dim=-1)
+        else:
+            e_inp = inp
+
+        e_logits = self.e_head(e_inp)
         if full_precision:
             e_logits = e_logits.type(torch.float32)
         if temperature != 1:
@@ -322,8 +332,8 @@ class ModActor(nn.Module):
         return g_sample, e_sample
 
     @torch.no_grad()
-    def forward(self, x, temperature=1, e_valid_mask=None):
-        stats = self.get_stats(x, temperature=temperature, full_precision=False, e_valid_mask=e_valid_mask)
+    def forward(self, x, temperature=1, e_valid_mask=None, pos_emb=None):
+        stats = self.get_stats(x, temperature=temperature, full_precision=False, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
         g_sample, e_sample = self.predict(stats)
         return g_sample, e_sample
 
@@ -441,13 +451,13 @@ class ModActorCriticTrainer:
             ret_extr, ret_intr, 
             adv_extr, adv_extr_e, adv_intr, 
             seq_mask, e_seq_mask, it, alpha_e,
-            e_valid_mask=None
+            e_valid_mask=None, pos_emb=None
         ):
         actor, critic = self.policy.actor, self.policy.critic
 
         # Actor loss train
         with self.autocast():
-            actor_stats = actor.get_stats(x, full_precision=True, e_valid_mask=e_valid_mask)
+            actor_stats = actor.get_stats(x, full_precision=True, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
             entr_g_loss, _ = actor.entropy_loss(actor_stats, seq_mask)
             _, entr_e_loss = actor.entropy_loss(actor_stats, e_seq_mask)
 
@@ -483,7 +493,13 @@ class ModActorCriticTrainer:
 
         # Critic loss train
         with self.autocast():
-            critic_stats = critic.get_stats(x, full_precision=True)
+            if self.policy.eye_pos_dim > 0:
+                if pos_emb is None:
+                    raise ValueError("pos_emb is required when eye_pos_dim > 0")
+                c_inp = torch.cat([x, pos_emb.to(x.dtype)], dim=-1)
+            else:
+                c_inp = x
+            critic_stats = critic.get_stats(c_inp, full_precision=True)
             return_extr_loss, return_intr_loss = critic.loss(critic_stats, ret_extr, ret_intr, seq_mask)
 
             if self.has_target:
@@ -508,7 +524,7 @@ class ModActorCriticTrainer:
         self.critic_optim.step(critic_loss, batch_size, it)
         return metrics
 
-    def train(self, it, xs, final_x, as_, es_, next_rs_extr, next_rs_intr, next_terms, e_valid_masks=None, eye_decision_mask=None):
+    def train(self, it, xs, final_x, as_, es_, next_rs_extr, next_rs_intr, next_terms, e_valid_masks=None, eye_decision_mask=None, pos_embs=None, final_pos_emb=None):
         policy = self.policy
         return_norm_extr = self.return_norm_extr
         return_norm_intr = self.return_norm_intr
@@ -516,12 +532,21 @@ class ModActorCriticTrainer:
 
         critic.eval()
         with self.autocast(), torch.no_grad():
+            if policy.eye_pos_dim > 0:
+                if pos_embs is None or final_pos_emb is None:
+                    raise ValueError("pos_embs and final_pos_emb are required when eye_pos_dim > 0")
+                critic_xs = torch.cat([xs, pos_embs.to(xs.dtype)], dim=-1)
+                critic_final_x = torch.cat([final_x, final_pos_emb.to(final_x.to(final_x.dtype))], dim=-1)
+            else:
+                critic_xs = xs
+                critic_final_x = final_x
+
             if self.has_target:
                 self.target_critic.eval()
-                target_vs_extr, target_vs_intr = utils.apply_seq(self.target_critic, xs)
+                target_vs_extr, target_vs_intr = utils.apply_seq(self.target_critic, critic_xs)
 
             if self.has_target and self.target_returns:
-                final_target_v_extr, final_target_v_intr = self.target_critic(final_x)
+                final_target_v_extr, final_target_v_intr = self.target_critic(critic_final_x)
 
                 next_vs_extr = torch.cat([target_vs_extr[1:], final_target_v_extr.unsqueeze(0)], 0)
                 baselines_extr = target_vs_extr
@@ -530,8 +555,8 @@ class ModActorCriticTrainer:
                 baselines_intr = target_vs_intr
             else:
                 # We moved this out of the top
-                vs_extr, vs_intr = utils.apply_seq(critic, xs)
-                final_v_extr, final_v_intr = critic(final_x)
+                vs_extr, vs_intr = utils.apply_seq(critic, critic_xs)
+                final_v_extr, final_v_intr = critic(critic_final_x)
 
                 next_vs_extr = torch.cat([vs_extr[1:], final_v_extr.unsqueeze(0)], 0)
                 baselines_extr = vs_extr
@@ -614,6 +639,7 @@ class ModActorCriticTrainer:
             eye_seq_masks = utils.get_mask(eye_mask_vals)
 
             # We now pass adv_intr_e, instead of adv_intr to the eye so we don't hallucinate on too many imagined steps.
+            pos_emb = utils.flatten_seq(pos_embs) if pos_embs is not None else None
             x, a, e, ret_e, ret_i, adv_e, adv_e_e, adv_i, seq_mask, e_seq_mask = [utils.flatten_seq(val) for val in (xs, as_, es_, rets_extr, rets_intr, adv_extr, adv_extr_e, adv_intr_e, seq_masks, eye_seq_masks)]
 
             # This is an edge case since we usually run has_target, but oh well.
@@ -671,7 +697,8 @@ class ModActorCriticTrainer:
             adv_e, adv_e_e, adv_i, 
             seq_mask, e_seq_mask, 
             it, alpha_e,
-            e_valid_mask=e_valid_mask
+            e_valid_mask=e_valid_mask,
+            pos_emb=pos_emb
         )
 
         # alpha_e updates

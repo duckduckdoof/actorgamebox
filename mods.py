@@ -110,6 +110,7 @@ def main(game=ROM.Pong_NoFrameskip):
         'patch_size': env.get_wrapper_attr('patch_size'),
         'mov_scale': env.get_wrapper_attr('mov_scale')
     }
+    eye_pos_dim = 2 + 4 * config.wm['num_pos_freqs']
     policy = ModActorCriticPolicy(
         y_dim,
         a_dim,
@@ -117,6 +118,7 @@ def main(game=ROM.Pong_NoFrameskip):
         config.policy['actor'],
         config.policy['critic'],
         compile_=compile_,
+        eye_pos_dim=eye_pos_dim,
         device=device
     )
     agent = ModAgent(
