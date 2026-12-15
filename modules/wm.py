@@ -606,7 +606,7 @@ class ModWorldModel(nn.Module):
                 g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
-                intr_r = self._ctrl_rs(y, pos_emb, stacked_a, flat_e)
+                intr_r = self._ctrl_rs(y, norm_eye_pos, stacked_a, flat_e)
             else:
                 raise ValueError(f"Unknown intr_mode: {self.intr_mode}. Only 'sugarl' and 'ctrl' allowed.")
 
