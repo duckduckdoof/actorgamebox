@@ -268,7 +268,7 @@ class ModTrainer:
 
             eye_y, eye_x = wm.extract_eye_pos(o)
             norm_eye_pos = wm.eye_bounds.norm_pos(eye_y, eye_x, dtype=y.dtype)
-            pos_emb = wm.eye_bounds.encode_eye_pos(norm_eye_pos)
+            pos_emb = wm.encode_eye_pos(norm_eye_pos)
 
             if self.rng.random() < self.env_eps:
                 a, stacked_a, e, stacked_e, self.agent_state = agent.act_random(self.agent_state, self.cont_mask, self.rng, e_valid_mask)

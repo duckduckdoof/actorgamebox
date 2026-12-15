@@ -624,7 +624,7 @@ class ModAgentTrainer:
 
                 eye_y, eye_x = wm.extract_eye_pos(o)
                 norm_eye_pos = wm.eye_bounds.norm_pos(eye_y, eye_x, dtype=y.dtype)
-                pos_emb = wm.eye_bounds.encode_eye_pos(norm_eye_pos)
+                pos_emb = wm.encode_eye_pos(norm_eye_pos)
 
                 e_valid_mask = wm.get_eye_valid_mask(o)
                 cont_mask = utils.get_mask(torch.ones(n, dtype=torch.bool, device=device))
