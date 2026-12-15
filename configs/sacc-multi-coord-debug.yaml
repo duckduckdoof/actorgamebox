@@ -212,7 +212,7 @@ trainer:
       alpha_e_lr: 1e-4
       intr_coef: 1.0
       intr_scale: 10.0
-      sacc_cost_coef: 0.05
+      sacc_cost_coef: 0.20
       target_decay: 0.98
       target_returns: false
       target_coef: 1.0
