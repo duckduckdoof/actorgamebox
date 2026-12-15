@@ -538,7 +538,7 @@ class ModWorldModel(nn.Module):
         # Flatten back to [K*B, stack] to fit the original size for prediction
         flat_cf_a = self.flatten_actions(cf_stacked_a.reshape(num_probes * b, -1), dtype=y.dtype)
         y_exp = y.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
-        pos_emb = self.encode_eye_pos(norm_eye_pos)
+        pos_emb = self.encode_eye_pos(norm_eye_pos).to(y.dtype)
         pos_exp = pos_emb.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
         e_exp = flat_e.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
 
