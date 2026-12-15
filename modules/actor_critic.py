@@ -456,7 +456,7 @@ class ModActorCriticTrainer:
             if it <= self.g_warmup:
                 adv_e = (0.0 * adv_extr_e) + (self.intr_coef * adv_intr)
             else:
-                adv_e = (0.0 * adv_extr_e) + (self.intr_coef * adv_intr)
+                adv_e = (1.0 * adv_extr_e) + (self.intr_coef * adv_intr)
             reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
             _, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, e_seq_mask)
 
