@@ -515,7 +515,7 @@ class ModWorldModel(nn.Module):
         r_idm = idyn_logp.gather(-1, idx).squeeze(-1) - ap_logp.gather(-1, idx).squeeze(-1)
         return r_idm.clamp(min=0.0, max=math.log(self.single_g_dim))
 
-    def _ctrl_rs(self, y, norm_eye_pos, stacked_a, flat_e, num_probes=5, use_std=True):
+    def _ctrl_rs(self, next_y, norm_eye_pos, stacked_a, stacked_e, num_probes=5, use_std=True):
         """
         Replaces ensemble predictor rewards.
 
@@ -525,22 +525,28 @@ class ModWorldModel(nn.Module):
         should break through versus their counterfactuals (since the 
         'fake' imagined ones shouldn't average out the real ones)/
         """
-        b = y.shape[0]
-        device = y.device
+        b = next_y.shape[0]
+        device = next_y.device
         act_space = self.stack_act_space.nvec[0]
 
         cf_a = torch.randint(0, act_space, (num_probes, b), device=device)
 
         # change stacked actions from [B, stack] to [K, B, stack], and add new counterfactual action
-        cf_stacked_a = stacked_a.unsqueeze(0).expand(num_probes, -1, -1).clone()
-        cf_stacked_a[:, :, -1] = cf_a
+        prev_a = stacked_a[:, 1:].unsqueeze(0).expand(num_probes, -1, -1)
+        cf_stacked_a = torch.cat([prev_a, cf_a.unsqueeze(-1)], dim=-1)
+
+        # Use all-zero fixation eye stack so e_t cannot leak into counterfactual variance
+        # We want to reward fixating on the 'correct' next state, not reward moving from 
+        #   the current state. This encourages the eye to jitter around.
+        zero_e = torch.zeros_like(stacked_e)
+        flat_zero_e = self.flatten_eye(zero_e, dtype=next_y.dtype)
 
         # Flatten back to [K*B, stack] to fit the original size for prediction
-        flat_cf_a = self.flatten_actions(cf_stacked_a.reshape(num_probes * b, -1), dtype=y.dtype)
-        y_exp = y.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
-        pos_emb = self.encode_eye_pos(norm_eye_pos).to(y.dtype)
+        flat_cf_a = self.flatten_actions(cf_stacked_a.reshape(num_probes * b, -1), dtype=next_y.dtype)
+        y_exp = next_y.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
+        pos_emb = self.encode_eye_pos(norm_eye_pos).to(next_y.dtype)
         pos_exp = pos_emb.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
-        e_exp = flat_e.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
+        e_exp = flat_zero_e.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
 
         # Make prediction with flattened y, a, e; then reshape back to [K, B, ...]
         cf_inp = torch.cat([y_exp, pos_exp, flat_cf_a, e_exp], dim=-1)
@@ -616,7 +622,7 @@ class ModWorldModel(nn.Module):
                 g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
-                intr_r = self._ctrl_rs(y, norm_eye_pos, stacked_a, flat_e)
+                intr_r = self._ctrl_rs(next_y, norm_eye_pos, stacked_a, stacked_e)
             else:
                 raise ValueError(f"Unknown intr_mode: {self.intr_mode}. Only 'sugarl' and 'ctrl' allowed.")
 
@@ -861,8 +867,7 @@ class ModWorldModelTrainer:
                 r_idm_border = (r_batch_clamped[:256] * border_w).sum() / border_w.sum().clamp(min=1.0)
 
                 # Compute per-transition ctrl_rs on the same batch
-                flat_e = wm.flatten_eye(stacked_e[:256], dtype=y.dtype)
-                ctrl_batch = wm._ctrl_rs(y[:256].detach(), norm_eye_pos[:256], stacked_a[:256], flat_e)
+                ctrl_batch = wm._ctrl_rs(y[:256].detach(), norm_eye_pos[:256], stacked_a[:256], stacked_e[:256])
 
                 ctrl_center = (ctrl_batch * center_w).sum() / center_w.sum().clamp(min=1.0)
                 ctrl_border = (ctrl_batch * border_w).sum() / border_w.sum().clamp(min=1.0)
