@@ -18,6 +18,7 @@ wm:
   y_dim: 512
   z_dim: 2048
   intr_mode: ctrl
+  num_pos_freqs: 4
 
   encoder:
     channels: 64-128-256-64

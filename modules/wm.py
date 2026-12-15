@@ -360,7 +360,7 @@ class ModWorldModel(nn.Module):
     """ World model for the actor, of the environment """
 
     def __init__(self, obs_space, stack_act_space, stack_eye_space, eye_cadence, 
-                 y_dim, z_dim, intr_mode, encoder, projector, predictor,
+                 y_dim, z_dim, intr_mode, num_pos_freqs, encoder, projector, predictor,
                 trans_predictor, rew_predictor, term_predictor, idyn_predictor, contrastive, sim_coef, var_coef, cov_coef,
                 rew_coef, term_coef, eye_bounds_cfg, *, compile_, device=None):
         super().__init__()
@@ -379,6 +379,10 @@ class ModWorldModel(nn.Module):
         flat_stack_eye_space = gym.spaces.flatten_space(stack_eye_space)
 
         self.eye_cadence = eye_cadence
+
+        pos_freqs = (2.0 ** torch.arange(num_pos_freqs, dtype=torch.float32)) * (0.5 * math.pi)
+        self.register_buffer('pos_freqs', pos_freqs)
+        self.eye_pos_dim = 2 + 4 * num_pos_freqs
 
         num_frames, h, _, c = obs_space.shape
         o_dim = num_frames * c
@@ -399,9 +403,9 @@ class ModWorldModel(nn.Module):
         self.encoder = compile_(nn.Sequential(*nets.cnn(o_dim, o_res, y_dim, **encoder, memory_format=torch.channels_last, device=device)))
         self.projector = compile_(nets.VectorMLP(y_dim, z_dim, **projector, device=device))
         self.predictor = compile_(nets.VectorMLP(z_dim + a_dim, z_dim, **predictor, device=device))
-        self.trans_predictor = compile_(nets.VectorMLP(y_dim + a_dim + 2, y_dim, **trans_predictor, device=device))
-        self.rew_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim + 2, **rew_predictor, device=device))
-        self.term_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim + 2, **term_predictor, device=device))
+        self.trans_predictor = compile_(nets.VectorMLP(y_dim + a_dim + self.eye_pos_dim, y_dim, **trans_predictor, device=device))
+        self.rew_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim + self.eye_pos_dim, **rew_predictor, device=device))
+        self.term_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim + self.eye_pos_dim, **term_predictor, device=device))
 
         # These predictors are for inverse dynamics
         # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
@@ -489,6 +493,13 @@ class ModWorldModel(nn.Module):
             return None
         return self.eye_bounds.valid_mask(eye_pos[0], eye_pos[1])
 
+    def encode_eye_pos(self, norm_eye_pos: torch.Tensor) -> torch.Tensor:
+        angles = norm_eye_pos.float().unsqueeze(-1) * self.pos_freqs
+        sin_f = torch.sin(angles).flatten(-2)
+        cos_f = torch.cos(angles).flatten(-2)
+        out = torch.cat([norm_eye_pos.float(), sin_f, cos_f], dim=-1)
+        return out.to(norm_eye_pos.dtype)
+
     def _idm_rs(self, y, next_y, stacked_a, stacked_e, g_log_probs):
         # Compute the idyn rewards, from idyn - action prior estimates
         a_t = stacked_a[:, -1].long()
@@ -527,7 +538,8 @@ class ModWorldModel(nn.Module):
         # Flatten back to [K*B, stack] to fit the original size for prediction
         flat_cf_a = self.flatten_actions(cf_stacked_a.reshape(num_probes * b, -1), dtype=y.dtype)
         y_exp = y.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
-        pos_exp = norm_eye_pos.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
+        pos_emb = self.encode_eye_pos(norm_eye_pos)
+        pos_exp = pos_emb.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
         e_exp = flat_e.unsqueeze(0).expand(num_probes, -1, -1).reshape(num_probes * b, -1)
 
         # Make prediction with flattened y, a, e; then reshape back to [K, B, ...]
@@ -579,11 +591,12 @@ class ModWorldModel(nn.Module):
 
             if eye_pos is not None:
                 norm_eye_pos = self.eye_bounds.norm_pos(eye_pos[0], eye_pos[1], y.dtype)
+                pos_emb = self.encode_eye_pos(norm_eye_pos)
                 eye_pos = self.eye_bounds.step_pos(eye_pos[0], eye_pos[1], e)
 
             flat_a = self.flatten_actions(stacked_a, dtype=y.dtype)
             flat_e = self.flatten_eye(stacked_e, dtype=y.dtype)
-            inp = torch.cat([y, norm_eye_pos, flat_a, flat_e], -1)
+            inp = torch.cat([y, pos_emb, flat_a, flat_e], -1)
 
             # Skip connection residuals
             next_y = y + self.trans_predictor(inp)
@@ -593,11 +606,11 @@ class ModWorldModel(nn.Module):
                 g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
-                intr_r = self._ctrl_rs(y, norm_eye_pos, stacked_a, flat_e)
+                intr_r = self._ctrl_rs(y, pos_emb, stacked_a, flat_e)
             else:
                 raise ValueError(f"Unknown intr_mode: {self.intr_mode}. Only 'sugarl' and 'ctrl' allowed.")
 
-            inp = torch.cat([y, norm_eye_pos, flat_a, flat_e, next_y], -1)
+            inp = torch.cat([y, pos_emb, flat_a, flat_e, next_y], -1)
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
@@ -634,7 +647,8 @@ class ModWorldModel(nn.Module):
         pred_z = self.predictor(inp)
         sim_loss = self.predictor.loss(pred_z, next_z)
 
-        inp = torch.cat([yt, norm_eye_pos, flat_a, flat_e, next_yt], -1)
+        pos_emb = self.encode_eye_pos(norm_eye_pos)
+        inp = torch.cat([yt, pos_emb, flat_a, flat_e, next_yt], -1)
         reward_stats = self.rew_predictor.get_stats(inp, full_precision=True)
         reward_loss = self.rew_predictor.loss(reward_stats, next_r)
         term_stats = self.term_predictor.get_stats(inp, full_precision=True)
@@ -663,7 +677,8 @@ class ModWorldModel(nn.Module):
 
     def transition_loss(self, y, flat_a, flat_e, next_y, norm_eye_pos, cur_e=None):
         """ Transition loss for model """
-        inp = torch.cat([y, norm_eye_pos, flat_a, flat_e], -1)
+        pos_emb = self.encode_eye_pos(norm_eye_pos)
+        inp = torch.cat([y, pos_emb, flat_a, flat_e], -1)
 
         # Another skip connection residual
         pred_y = y + self.trans_predictor(inp)
