@@ -265,7 +265,7 @@ class ModActorCriticPolicy(nn.Module):
         acts = self.actor(x, temperature=temperature, e_valid_mask=e_valid_mask)
         return acts
 
-    def create_trainer(self, eye_cadence, config, *, total_its, rng, autocast, compile_):
+    def create_trainer(self, config, *, eye_cadence, total_its, rng, autocast, compile_):
         return ModActorCriticTrainer(
             self,
             eye_cadence,

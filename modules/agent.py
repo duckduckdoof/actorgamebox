@@ -535,8 +535,8 @@ class ModAgentTrainer:
             self.eval_collector = utils.ModEpisodeCollector(eval_env_id, eval_env_wrappers, eval_env_kwargs, eval_num_parallel)
 
         self.policy_trainer = agent.policy.create_trainer(
-            eye_cadence,
             policy_trainer,
+            eye_cadence=eye_cadence,
             total_its=total_its,
             rng=rng,
             autocast=autocast,
