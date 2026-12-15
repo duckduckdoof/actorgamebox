@@ -399,9 +399,9 @@ class ModWorldModel(nn.Module):
         self.encoder = compile_(nn.Sequential(*nets.cnn(o_dim, o_res, y_dim, **encoder, memory_format=torch.channels_last, device=device)))
         self.projector = compile_(nets.VectorMLP(y_dim, z_dim, **projector, device=device))
         self.predictor = compile_(nets.VectorMLP(z_dim + a_dim, z_dim, **predictor, device=device))
-        self.trans_predictor = compile_(nets.VectorMLP(y_dim + a_dim, y_dim, **trans_predictor, device=device))
-        self.rew_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim, **rew_predictor, device=device))
-        self.term_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim, **term_predictor, device=device))
+        self.trans_predictor = compile_(nets.VectorMLP(y_dim + a_dim + 2, y_dim, **trans_predictor, device=device))
+        self.rew_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim + 2, **rew_predictor, device=device))
+        self.term_predictor = compile_(nets.ScalarMLP(2 * y_dim + a_dim + 2, **term_predictor, device=device))
 
         # These predictors are for inverse dynamics
         # action priors are used to prevent adversarial guessing by idyn_predictor in static corners/edges
@@ -577,11 +577,12 @@ class ModWorldModel(nn.Module):
                 is_eye_step = torch.zeros_like(is_eye_step)
 
             if eye_pos is not None:
+                norm_eye_pos = self.eye_bounds.norm_pos(eye_pos[0], eye_pos[1], y.dtype)
                 eye_pos = self.eye_bounds.step_pos(eye_pos[0], eye_pos[1], e)
 
             flat_a = self.flatten_actions(stacked_a, dtype=y.dtype)
             flat_e = self.flatten_eye(stacked_e, dtype=y.dtype)
-            inp = torch.cat([y, flat_a, flat_e], -1)
+            inp = torch.cat([y, norm_eye_pos, flat_a, flat_e], -1)
 
             # Skip connection residuals
             next_y = y + self.trans_predictor(inp)
@@ -595,7 +596,7 @@ class ModWorldModel(nn.Module):
             else:
                 raise ValueError(f"Unknown intr_mode: {self.intr_mode}. Only 'sugarl' and 'ctrl' allowed.")
 
-            inp = torch.cat([y, flat_a, flat_e, next_y], -1)
+            inp = torch.cat([y, norm_eye_pos, flat_a, flat_e, next_y], -1)
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
@@ -610,7 +611,7 @@ class ModWorldModel(nn.Module):
 
     # By this time, we have preprocessed observations from B, F, C, H, W to
     # B, F * C, H, W
-    def representation_loss(self, ot, next_ot, flat_a, flat_e, next_r, next_term):
+    def representation_loss(self, ot, next_ot, flat_a, flat_e, next_r, next_term, norm_eye_pos):
         """ Loss in the predicted representation of the WM. """
 
         assert self.training
@@ -632,7 +633,7 @@ class ModWorldModel(nn.Module):
         pred_z = self.predictor(inp)
         sim_loss = self.predictor.loss(pred_z, next_z)
 
-        inp = torch.cat([yt, flat_a, flat_e, next_yt], -1)
+        inp = torch.cat([yt, norm_eye_pos, flat_a, flat_e, next_yt], -1)
         reward_stats = self.rew_predictor.get_stats(inp, full_precision=True)
         reward_loss = self.rew_predictor.loss(reward_stats, next_r)
         term_stats = self.term_predictor.get_stats(inp, full_precision=True)
@@ -659,9 +660,9 @@ class ModWorldModel(nn.Module):
         }
         return repr_loss, metrics, yt, next_yt
 
-    def transition_loss(self, y, flat_a, flat_e, next_y, cur_e=None):
+    def transition_loss(self, y, flat_a, flat_e, next_y, norm_eye_pos, cur_e=None):
         """ Transition loss for model """
-        inp = torch.cat([y, flat_a, flat_e], -1)
+        inp = torch.cat([y, norm_eye_pos, flat_a, flat_e], -1)
 
         # Another skip connection residual
         pred_y = y + self.trans_predictor(inp)
@@ -755,6 +756,9 @@ class ModWorldModelTrainer:
                 o = wm.preprocess(o, dtype=dtype)
                 next_o = wm.preprocess(next_o, dtype=dtype)
 
+                eye_y, eye_x = wm.eye_bounds.get_pos(o)
+                norm_eye_pos = wm.eye_bounds.norm_pos(eye_y, eye_x, dtype=dtype)
+
                 ot = self.augmentation(o)
                 next_ot = self.augmentation(next_o)
 
@@ -762,7 +766,7 @@ class ModWorldModelTrainer:
                 flat_a = wm.flatten_actions(stacked_a, dtype=dtype)
                 flat_e = wm.flatten_eye(stacked_e, dtype=dtype)
 
-            repr_loss, repr_loss_metrics, yt, next_yt = wm.representation_loss(ot, next_ot, flat_a, flat_e, next_r, next_term)
+            repr_loss, repr_loss_metrics, yt, next_yt = wm.representation_loss(ot, next_ot, flat_a, flat_e, next_r, next_term, norm_eye_pos)
 
         # Transition loss (includes idyn+action prior losses)
         with self.autocast():
@@ -778,7 +782,7 @@ class ModWorldModelTrainer:
             # cont_mask = (1 - next_term.float()).reshape(-1)
             # ensemble_loss, ensemble_metrics = wm.ensemble_predictor.loss(y.detach(), flat_a, flat_e, next_y, cont_mask)
             # Get the last eye action and pass to the transition loss
-            trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y, cur_e=stacked_e[..., -1])
+            trans_loss, trans_loss_metrics = wm.transition_loss(y, flat_a, flat_e, next_y, norm_eye_pos, cur_e=stacked_e[..., -1])
 
             # Add idyn+action prediction training
             idyn_yt = yt.detach()
@@ -814,17 +818,8 @@ class ModWorldModelTrainer:
                 r_batch = idyn_logp.gather(-1, idx).squeeze(-1) - uniform_logp
                 r_batch_clamped = r_batch.clamp(min=0.0, max=math.log(wm.single_g_dim))
 
-                # Measure pixel motion on visual channels (not gray/coordconv)
-                # Adjust slice [:3] or [:, -3:] to match your RGB/gray channels in o
-                b, _, h, w = o.shape
-                f, _, _, c = wm.obs_space.shape
-
-                gaze_raw = o.reshape(b, f, c, h, w)[:, -1, -2:].float()
-                if o.dtype == torch.uint8:
-                    gaze_raw = gaze_raw / 255.0
-
-                gaze_xy = gaze_raw.mean(dim=(-2, -1))                 # [B, 2] in [0, 1]
-                gaze_dist = (gaze_xy - 0.5).abs().max(dim=-1).values  # [B] in [0, 0.5]
+                b = norm_eye_pos.shape[0]
+                gaze_dist = norm_eye_pos.float().abs().max(dim=-1).values
 
                 sorted_dist = gaze_dist.sort().values
                 center_thresh = sorted_dist[b // 4]

@@ -477,6 +477,11 @@ class EyeBoundsHelper(nn.Module):
         x = torch.round(x_n * (self.fw - 1)).to(torch.int64).clamp_(0, self.max_w)
         return y, x
 
+    def norm_pos(self, y: torch.Tensor, x: torch.Tensor, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+        y_norm = 2.0 * (y.float() / max(self.max_h, 1)) - 1.0
+        x_norm = 2.0 * (x.float() / max(self.max_w, 1)) - 1.0
+        return torch.stack([y_norm, x_norm], dim=-1).to(dtype)
+
     def valid_mask(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
         dy = self.eye_dir[:, 0]
         dx = self.eye_dir[:, 1]
