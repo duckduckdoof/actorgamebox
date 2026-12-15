@@ -268,8 +268,8 @@ class ModActorCriticPolicy(nn.Module):
     def create_trainer(self, config, *, eye_cadence, total_its, rng, autocast, compile_):
         return ModActorCriticTrainer(
             self,
-            eye_cadence,
             **config,
+            eye_cadence=eye_cadence,
             total_its=total_its,
             rng=rng,
             autocast=autocast,
@@ -362,13 +362,13 @@ class ModActor(nn.Module):
 class ModActorCriticTrainer:
     """ Trainer for AC """
 
-    def __init__(self, eye_cadence, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
+    def __init__(self, policy, actor_optimizer, critic_optimizer, reward_act, return_norm,
                 gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup, init_e_entropy,
                 target_e_ratio_start, target_e_ratio_end, target_e_entropy, 
                 e_anneal_start, e_anneal_end, alpha_e_min, alpha_e_max, alpha_e_lr,
                 intr_coef, intr_scale, sacc_cost_coef,
                 target_decay, target_returns, target_coef, target_every,
-                *, total_its, rng, autocast, compile_):
+                *, eye_cadence, total_its, rng, autocast, compile_):
 
         self.policy = policy
         self.reward_act = nets.activation(reward_act)
