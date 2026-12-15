@@ -413,6 +413,15 @@ class SaccAgentTrainer:
     def close(self):
         if self.eval_collector:
             self.eval_collector.close()
+@dataclass
+class ModAgentState:
+    action_stack:   Any | None
+    eye_step:       Any | None
+
+    def map(self, fn):
+        """ Apply a function to the state, element-wise """
+        action_stack = utils.map_structure(fn, self.action_stack)
+        return ModAgentState(action_stack)
 
 class ModAgent(nn.Module):
     """ Policy wrapper for agent state """
@@ -429,13 +438,25 @@ class ModAgent(nn.Module):
         self.eye_cadence = eye_cadence
 
     @torch.no_grad()
-    def start(self):
+    def start(self, eye_step=None):
         stack = (None, None)
-        state = AgentState(stack)
+        state = ModAgentState(stack, eye_step)
         return state
 
     @torch.no_grad()
     def _advance_state(self, state, cont_mask, a, e):
+        # Update eye step wrt eye cadence
+        eye_step = state.eye_step
+        if eye_step is None:
+            eye_step = torch.zeros_like(a, dtype=torch.long)
+        elif cont_mask is not None:
+            eye_step = cont_mask.apply(eye_step).long()
+
+        is_eye_step = (eye_step % self.eye_cadence) == 0
+        e = torch.where(is_eye_step, e, torch.zeros_like(e))
+
+        next_eye_step = (eye_step + 1) % self.eye_cadence
+
         a_stack, e_stack = state.action_stack
         if a_stack is None:
             a_stack = torch.stack(tuple(torch.zeros_like(a) for _ in range(self.act_stack)), 1)
@@ -452,8 +473,8 @@ class ModAgent(nn.Module):
         stacked_a = a_stack
         e_stack = torch.cat([e_stack[:, 1:], e.unsqueeze(1)], 1)
         stacked_e = e_stack
-        state = AgentState((a_stack, e_stack))
-        return state, stacked_a, stacked_e
+        state = ModAgentState((a_stack, e_stack), next_eye_step)
+        return state, stacked_a, e, stacked_e
 
     def act_random(self, state, cont_mask, rng, e_valid_mask=None):
         batch_size = cont_mask.shape[0]
@@ -477,14 +498,14 @@ class ModAgent(nn.Module):
                 device=cont_mask.device
             )
 
-        next_state, stacked_a, stacked_e = self._advance_state(state, cont_mask, a, e)
+        next_state, stacked_a, e, stacked_e = self._advance_state(state, cont_mask, a, e)
         return a, stacked_a, e, stacked_e, next_state
 
     def act(self, state, cont_mask, x, temperature=1, e_valid_mask=None):
         # Action decided by the actor-critic policy
         a, e = self.policy(x, temperature=temperature, e_valid_mask=e_valid_mask)
 
-        next_state, stacked_a, stacked_e, = self._advance_state(state, cont_mask, a, e)
+        next_state, stacked_a, e, stacked_e, = self._advance_state(state, cont_mask, a, e)
         return a, stacked_a, e, stacked_e, next_state
 
 class ModAgentTrainer:

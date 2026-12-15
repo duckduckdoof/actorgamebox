@@ -378,6 +378,8 @@ class ModWorldModel(nn.Module):
         self.stack_eye_space = stack_eye_space
         flat_stack_eye_space = gym.spaces.flatten_space(stack_eye_space)
 
+        self.eye_cadence = eye_cadence
+
         num_frames, h, _, c = obs_space.shape
         o_dim = num_frames * c
         o_res = h
@@ -544,10 +546,13 @@ class ModWorldModel(nn.Module):
         y = start_y
         if start_cont_mask is not None:
             y = start_cont_mask.apply(y)
-        agent_state = agent.start()
+        # We need a random starting phase for the eye cadence.
+        eye_step = torch.randint(0, self.eye_cadence, (y.shape[0],), device=y.device)
+        agent_state = agent.start(eye_step=eye_step)
         cont_mask = start_cont_mask
         eye_pos = start_eye_pos
         history = []
+
 
         # This needs to be parallel with sh in AC
         # We don't want to pollute the values with eye actions we intend to ignore past a certain horizon point.
@@ -559,10 +564,17 @@ class ModWorldModel(nn.Module):
             else:
                 e_valid_mask = None
 
+            cur_eye_step = agent_state.eye_step
+            if cont_mask is not None:
+                cur_eye_step = cont_mask.apply(cur_eye_step)
+            is_eye_step = (cur_eye_step % self.eye_cadence) == 0
+
             a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y, e_valid_mask=e_valid_mask)
+
             if t >= sh:
                 e = torch.zeros_like(e)
                 stacked_e = torch.zeros_like(stacked_e)
+                is_eye_step = torch.zeros_like(is_eye_step)
 
             if eye_pos is not None:
                 eye_pos = self.eye_bounds.step_pos(eye_pos[0], eye_pos[1], e)
@@ -587,7 +599,7 @@ class ModWorldModel(nn.Module):
             next_r = self.rew_predictor(inp)
             next_term = self.term_predictor(inp)
 
-            history.append([y, a, stacked_a, e, stacked_e, e_valid_mask, next_y, next_r, intr_r, next_term])
+            history.append([y, a, stacked_a, e, stacked_e, e_valid_mask, next_y, next_r, intr_r, next_term, is_eye_step])
 
             next_cont_mask = utils.get_mask(1 - next_term.float())
             y = next_cont_mask.apply(next_y)
