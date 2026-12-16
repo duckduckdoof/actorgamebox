@@ -203,7 +203,7 @@ trainer:
       # SUGARL configs
       init_e_entropy: 2e-2
       target_e_ratio_start: 0.75
-      target_e_ratio_end: 0.20
+      target_e_ratio_end: 0.10
       target_e_entropy: 1.65
       e_anneal_start: 15000
       e_anneal_end: 25000
