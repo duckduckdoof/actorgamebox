@@ -206,7 +206,7 @@ trainer:
       target_e_ratio_end: 0.20
       target_e_entropy: 1.65
       e_anneal_start: 15000
-      e_anneal_end: 45000
+      e_anneal_end: 25000
       alpha_e_min: 1e-3
       alpha_e_max: 0.2
       alpha_e_lr: 1e-4
