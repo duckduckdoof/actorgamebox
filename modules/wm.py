@@ -596,7 +596,7 @@ class ModWorldModel(nn.Module):
 
             a, stacked_a, e, stacked_e, next_agent_state = agent.act(agent_state, cont_mask, y, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
 
-            if t >= sh:
+            if  agent.center_gaze or t >= sh:
                 e = torch.zeros_like(e)
                 stacked_e = torch.zeros_like(stacked_e)
                 is_eye_step = torch.zeros_like(is_eye_step)
@@ -618,13 +618,15 @@ class ModWorldModel(nn.Module):
             next_y = y + self.trans_predictor(inp)
 
             # Ensemble prediction rewards for intrinsic reward
-            if self.intr_mode == 'sugarl':
+            if agent.center_gaze or self.intr_mode == 'none':
+                intr_r = torch.zeros(y.shape[0], device=y.device, dtype=y.dtype)
+            elif self.intr_mode == 'sugarl':
                 g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
                 intr_r = self._ctrl_rs(next_y, norm_eye_pos, stacked_a, stacked_e)
             else:
-                raise ValueError(f"Unknown intr_mode: {self.intr_mode}. Only 'sugarl' and 'ctrl' allowed.")
+                raise ValueError(f"Unknown intr_mode: {self.intr_mode}.")
 
             inp = torch.cat([y, pos_emb, flat_a, flat_e, next_y], -1)
             next_r = self.rew_predictor(inp)

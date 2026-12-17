@@ -419,7 +419,7 @@ class EyePatchWrapper(gym.Wrapper):
         elif self.init_eye_pos == "center":
             # NOOP CENTER TEST
             y, x = self._get_bounds()
-            self.patch_pos = (int(y/2), int(x/2))
+            self.patch_pos = np.array([y//2, x//2], dtype=int)
         else:
             raise ValueError(f"Invalid init eye pos type: {self.init_eye_pos}")
 

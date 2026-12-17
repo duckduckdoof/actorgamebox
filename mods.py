@@ -105,6 +105,8 @@ def main(game=ROM.Pong_NoFrameskip):
 
     eye_cadence = config.eye_cadence
 
+    center_gaze = config.env['init_eye_pos'] == 'center'
+
     eye_bounds_cfg = {
         'frame_shape': env.get_wrapper_attr('frame_size'),
         'patch_size': env.get_wrapper_attr('patch_size'),
@@ -126,6 +128,7 @@ def main(game=ROM.Pong_NoFrameskip):
         game_action_space, 
         eye_action_space, 
         eye_cadence,
+        center_gaze,
         config.action_stack
     )
     wm = ModWorldModel(
@@ -148,6 +151,7 @@ def main(game=ROM.Pong_NoFrameskip):
         agent,
         seed,
         eye_cadence,
+        center_gaze,
         **config.trainer,
         wm_eval=config.wm_eval,
         agent_eval=config.agent_eval,

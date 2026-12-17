@@ -267,11 +267,12 @@ class ModActorCriticPolicy(nn.Module):
         acts = self.actor(x, temperature=temperature, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
         return acts
 
-    def create_trainer(self, config, *, eye_cadence, total_its, rng, autocast, compile_):
+    def create_trainer(self, config, *, eye_cadence, center_gaze, total_its, rng, autocast, compile_):
         return ModActorCriticTrainer(
             self,
             **config,
             eye_cadence=eye_cadence,
+            center_gaze=center_gaze,
             total_its=total_its,
             rng=rng,
             autocast=autocast,
@@ -378,7 +379,7 @@ class ModActorCriticTrainer:
                 e_anneal_start, e_anneal_end, alpha_e_min, alpha_e_max, alpha_e_lr,
                 intr_coef, intr_scale, sacc_cost_coef,
                 target_decay, target_returns, target_coef, target_every,
-                *, eye_cadence, total_its, rng, autocast, compile_):
+                *, eye_cadence, center_gaze, total_its, rng, autocast, compile_):
 
         self.policy = policy
         self.reward_act = nets.activation(reward_act)
@@ -420,6 +421,7 @@ class ModActorCriticTrainer:
         self.alpha_e_optim = torch.optim.Adam([self.log_alpha_e], lr=alpha_e_lr)
 
         self.eye_cadence = eye_cadence
+        self.center_gaze = center_gaze
 
         if target_decay < 1 and target_every > 0:
             self.has_target = True
@@ -459,24 +461,33 @@ class ModActorCriticTrainer:
         with self.autocast():
             actor_stats = actor.get_stats(x, full_precision=True, e_valid_mask=e_valid_mask, pos_emb=pos_emb)
             entr_g_loss, _ = actor.entropy_loss(actor_stats, seq_mask)
-            _, entr_e_loss = actor.entropy_loss(actor_stats, e_seq_mask)
 
-            # advantage for the eye is extrinsic + intrinsic reward.
-            # NOOP CENTER TEST
-            if it <= self.g_warmup:
-                adv_e = (0.0 * adv_extr_e) + (self.intr_coef * adv_intr)
+            if self.center_gaze:
+                adv_e = torch.zeros_like(adv_extr)
+                reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
+                actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
+                entr_e_loss = torch.zeros_like(entr_g_loss)
+                reinf_e_loss = torch.zeros_like(reinf_g_loss)
+                actor_e_loss = torch.zeros_like(actor_g_loss)
             else:
-                adv_e = (1.0 * adv_extr_e) + (self.intr_coef * adv_intr)
-            reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
-            _, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, e_seq_mask)
+                _, entr_e_loss = actor.entropy_loss(actor_stats, e_seq_mask)
 
-            actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
+                # advantage for the eye is extrinsic + intrinsic reward.
+                # NOOP CENTER TEST
+                if it <= self.g_warmup:
+                    adv_e = (0.0 * adv_extr_e) + (self.intr_coef * adv_intr)
+                else:
+                    adv_e = (1.0 * adv_extr_e) + (self.intr_coef * adv_intr)
+                reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
+                _, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, e_seq_mask)
 
-            # Play with this limit, to take advantage of the eye exploration (but not too much).
-            if it <= self.g_warmup:
-                actor_e_loss = torch.zeros_like(reinf_e_loss)
-            else:
-                actor_e_loss = reinf_e_loss + alpha_e * entr_e_loss
+                actor_g_loss = reinf_g_loss + self.g_entropy_coef * entr_g_loss
+
+                # Play with this limit, to take advantage of the eye exploration (but not too much).
+                if it <= self.g_warmup:
+                    actor_e_loss = torch.zeros_like(reinf_e_loss)
+                else:
+                    actor_e_loss = reinf_e_loss + alpha_e * entr_e_loss
 
             metrics = {
                 'game_reinforce_loss': reinf_g_loss,
@@ -520,7 +531,10 @@ class ModActorCriticTrainer:
                 metrics['extrinsic_critic_loss'] = critic_extr_loss
                 metrics['intrinsic_critic_loss'] = critic_intr_loss
 
-        critic_loss = critic_extr_loss + critic_intr_loss
+        if self.center_gaze:
+            critic_loss = critic_extr_loss
+        else:
+            critic_loss = critic_extr_loss + critic_intr_loss
         self.critic_optim.step(critic_loss, batch_size, it)
         return metrics
 
@@ -536,7 +550,7 @@ class ModActorCriticTrainer:
                 if pos_embs is None or final_pos_emb is None:
                     raise ValueError("pos_embs and final_pos_emb are required when eye_pos_dim > 0")
                 critic_xs = torch.cat([xs, pos_embs.to(xs.dtype)], dim=-1)
-                critic_final_x = torch.cat([final_x, final_pos_emb.to(final_x.to(final_x.dtype))], dim=-1)
+                critic_final_x = torch.cat([final_x, final_pos_emb.to(final_x.dtype)], dim=-1)
             else:
                 critic_xs = xs
                 critic_final_x = final_x
@@ -648,20 +662,32 @@ class ModActorCriticTrainer:
                 target_v_extr = utils.flatten_seq(target_vs_extr)
                 target_v_intr = utils.flatten_seq(target_vs_intr)
 
+            zero_scalar = xs.new_zeros(())
+            if self.center_gaze:
+                adv_extr_e_std = zero_scalar
+                adv_intr_e_std = zero_scalar
+                eye_move_rate = zero_scalar
+                sacc_pen_mean = zero_scalar
+            else:
+                adv_extr_e_std = eye_seq_masks.select(adv_extr_e).std()
+                adv_intr_e_std = eye_seq_masks.select(adv_intr_e).std()
+                eye_move_rate = eye_seq_masks.mean(move_mask)
+                sacc_pen_mean = eye_seq_masks.mean(sacc_penalty)
+
             batch_metrics = {
                 'extrinsic_rewards': seq_masks.mean(next_rs_extr),
                 'intrinsic_rewards': seq_masks.mean(next_rs_intr),
                 'extrinsic_values': seq_masks.mean(baselines_extr),
                 'intrinsic_values': seq_masks.mean(baselines_intr),
                 'extrinsic_advantages': seq_masks.mean(adv_extr),
-                'extrinsic_advantages_eye_std': eye_seq_masks.select(adv_extr_e).std(),
+                'extrinsic_advantages_eye_std': adv_extr_e_std,
                 'intrinsic_advantages': seq_masks.mean(adv_intr),
-                'intrinsic_advantages_eye_std': eye_seq_masks.select(adv_intr_e).std(),
+                'intrinsic_advantages_eye_std': adv_intr_e_std,
                 'extrinsic_returns': seq_masks.mean(rets_extr),
                 'intrinsic_returns': seq_masks.mean(rets_intr),
                 'terminals': next_terms.float().mean(),
-                'eye_move_rate': eye_seq_masks.mean(move_mask),
-                'sacc_penalty': eye_seq_masks.mean(sacc_penalty),
+                'eye_move_rate': eye_move_rate,
+                'sacc_penalty': sacc_pen_mean,
                 'imag_rew_t0': next_rs_extr[0].mean(),        # Step-1 prediction (catches real-state bias)
                 'imag_rew_mid': next_rs_extr[len(next_rs_extr) // 2].mean(),
                 'imag_rew_end': next_rs_extr[-1].mean(),      # Final horizon step (catches late drift)
@@ -672,7 +698,7 @@ class ModActorCriticTrainer:
             }
 
             # If we have eye masks:
-            if e_valid_masks is not None:
+            if e_valid_masks is not None and not self.center_gaze:
                 e_valid_mask = utils.flatten_seq(e_valid_masks)
                 valid_counts = e_valid_masks.sum(dim=-1).float().reshape_as(eye_seq_masks.values)
                 self.target_e_ratio = self._get_target_e_ratio(it)
@@ -702,7 +728,7 @@ class ModActorCriticTrainer:
         )
 
         # alpha_e updates
-        if it > self.g_warmup:
+        if (not self.center_gaze) and (it > self.g_warmup):
             h_e = -metrics['eye_entropy_loss'].detach().float()
             alpha_e_loss = self.log_alpha_e * (h_e - target_h_e)
 

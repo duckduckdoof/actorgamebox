@@ -427,7 +427,7 @@ class ModAgentState:
 class ModAgent(nn.Module):
     """ Policy wrapper for agent state """
 
-    def __init__(self, act_policy, single_action_space, eye_space, eye_cadence, action_stack):
+    def __init__(self, act_policy, single_action_space, eye_space, eye_cadence, center_gaze, action_stack):
         super().__init__()
         self.policy = act_policy
         self.act_stack = action_stack
@@ -437,6 +437,8 @@ class ModAgent(nn.Module):
         self.eye_space = eye_space
         self.stack_eye_space = gym.vector.utils.batch_space(eye_space, action_stack)
         self.eye_cadence = eye_cadence
+
+        self.center_gaze = center_gaze
 
     @torch.no_grad()
     def start(self, eye_step=None):
@@ -453,8 +455,11 @@ class ModAgent(nn.Module):
         elif cont_mask is not None:
             eye_step = cont_mask.apply(eye_step).long()
 
-        is_eye_step = (eye_step % self.eye_cadence) == 0
-        e = torch.where(is_eye_step, e, torch.zeros_like(e))
+        if self.center_gaze:
+            e = torch.zeros_like(e)
+        else:
+            is_eye_step = (eye_step % self.eye_cadence) == 0
+            e = torch.where(is_eye_step, e, torch.zeros_like(e))
 
         next_eye_step = (eye_step + 1) % self.eye_cadence
 
@@ -512,7 +517,7 @@ class ModAgent(nn.Module):
 class ModAgentTrainer:
 
     def __init__(self, env_select, game, agent, world_model, replay_buffer, eye_cadence, 
-                batch_size, horizon, policy_trainer,
+                center_gaze, batch_size, horizon, policy_trainer,
                 eval_env, eval_num_parallel, eval_temperature, eval_epsilon, eval_episodes,
                 final_eval_episodes, eval_mode, *, total_its, rng, autocast, compile_=None):
         if eval_mode not in ('none', 'final', 'all'):
@@ -538,6 +543,7 @@ class ModAgentTrainer:
         self.policy_trainer = agent.policy.create_trainer(
             policy_trainer,
             eye_cadence=eye_cadence,
+            center_gaze=center_gaze,
             total_its=total_its,
             rng=rng,
             autocast=autocast,
