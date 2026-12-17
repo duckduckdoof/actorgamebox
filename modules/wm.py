@@ -621,7 +621,7 @@ class ModWorldModel(nn.Module):
             if agent.center_gaze or self.intr_mode == 'none':
                 intr_r = torch.zeros(y.shape[0], device=y.device, dtype=y.dtype)
             elif self.intr_mode == 'sugarl':
-                g_log_probs, _, _, _ = agent.policy.actor.get_stats(y)
+                g_log_probs, _, _, _ = agent.policy.actor.get_stats(y, pos_emb=pos_emb)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
                 intr_r = self._ctrl_rs(next_y, norm_eye_pos, stacked_a, stacked_e)

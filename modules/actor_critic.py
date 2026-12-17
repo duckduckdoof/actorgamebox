@@ -285,7 +285,7 @@ class ModActor(nn.Module):
     def __init__(self, x_dim, a_dim, e_dim, dims, norm, act, init, out_init, eye_pos_dim=0, device=None):
         super().__init__()
         self.eye_pos_dim = eye_pos_dim
-        g_modules, g_backbone_dim = nets.mlp(x_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
+        g_modules, g_backbone_dim = nets.mlp(x_dim + eye_pos_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
         e_modules, e_backbone_dim = nets.mlp(x_dim + eye_pos_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
         g_end = nets.init_(nn.Linear(g_backbone_dim, a_dim, bias=True, device=device), out_init)
         e_end = nets.init_(nn.Linear(e_backbone_dim, e_dim, bias=True, device=device), out_init)
@@ -295,8 +295,15 @@ class ModActor(nn.Module):
         self.e_head = nn.Sequential(*e_modules)
 
     def get_stats(self, inp, temperature=1, full_precision=False, e_valid_mask=None, pos_emb=None):
+        if self.eye_pos_dim > 0:
+            if pos_emb is None:
+                raise ValueError("pos_emb is required when eye_pos_dim > 0")
+            head_inp = torch.cat([inp, pos_emb.to(inp.dtype)], dim=-1)
+        else:
+            head_inp = inp
+
         # Game action stats
-        g_logits = self.g_head(inp)
+        g_logits = self.g_head(head_inp)
         if full_precision:
             g_logits = g_logits.type(torch.float32)
         if temperature != 1:
@@ -305,14 +312,7 @@ class ModActor(nn.Module):
         g_probs = torch.exp(g_log_probs)
 
         # Eye action stats
-        if self.eye_pos_dim > 0:
-            if pos_emb is None:
-                raise ValueError("pos_emb is required when eye_pos_dim > 0")
-            e_inp = torch.cat([inp, pos_emb.to(inp.dtype)], dim=-1)
-        else:
-            e_inp = inp
-
-        e_logits = self.e_head(e_inp)
+        e_logits = self.e_head(head_inp)
         if full_precision:
             e_logits = e_logits.type(torch.float32)
         if temperature != 1:
