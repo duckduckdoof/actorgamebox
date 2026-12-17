@@ -12,9 +12,9 @@ CONFIG="${4:-base}"
 
 DECODE="${5:-true}"
 
-SEED="${6:-1}"
+AGENT_EVAL="${7:-all}"
 
-VERSION="${7:-v5}"
+VERSION="${8:-v6}"
 
 # Run in the foreground, for debugging.
 if [[ "${DECODE,,}" == "true" ]]; then
@@ -26,6 +26,7 @@ if [[ "${DECODE,,}" == "true" ]]; then
                 --amp \
                 --compile \
                 --wm_eval decoder \
+		--agent_eval ${AGENT_EVAL} \
                 --seed $SEED \
                 --name $GAME.$SEED-$CONFIG \
                 --group debug \
@@ -38,6 +39,7 @@ else
                 --config configs/${CONFIG}.yaml \
                 --amp \
                 --compile \
+		--agent_eval ${AGENT_EVAL} \
                 --seed $SEED \
                 --name $GAME.$SEED-$CONFIG \
                 --group debug \

@@ -14,7 +14,9 @@ DECODE="${5:-true}"
 
 SEED="${6:-1}"
 
-VERSION="${7:-v5}"
+AGENT_EVAL="${7:-all}"
+
+VERSION="${8:-v6}"
 
 if [[ "${DECODE,,}" == "true" ]]; then
 	python ${SCRIPT}.py \
@@ -26,6 +28,7 @@ if [[ "${DECODE,,}" == "true" ]]; then
 		--compile \
 		--save \
 		--wm_eval decoder \
+		--agent_eval ${AGENT_EVAL} \
 		--seed $SEED \
 		--name $GAME.$SEED-$CONFIG \
 		--group $GAME
@@ -38,6 +41,7 @@ else
 		--amp \
 		--compile \
 		--save \
+		--agent_eval ${AGENT_EVAL} \
 		--seed $SEED \
 		--name $GAME.$SEED-$CONFIG \
 		--group $GAME

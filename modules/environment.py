@@ -234,7 +234,7 @@ class EyePatchWrapper(gym.Wrapper):
             self, 
             env:                gym.Env,
             multi_patch:        list[float] | None              = None,
-            patch_size:         int | tuple[int, int]           = 30,
+            patch_size:         int | tuple[int, int]           = 64,
             mov_scale:          float                           = 1.0,
             show_frame_info:    bool                            = False
         ):
