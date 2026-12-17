@@ -285,7 +285,7 @@ class ModActor(nn.Module):
     def __init__(self, x_dim, a_dim, e_dim, dims, norm, act, init, out_init, eye_pos_dim=0, device=None):
         super().__init__()
         self.eye_pos_dim = eye_pos_dim
-        g_modules, g_backbone_dim = nets.mlp(x_dim + eye_pos_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
+        g_modules, g_backbone_dim = nets.mlp(x_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
         e_modules, e_backbone_dim = nets.mlp(x_dim + eye_pos_dim, dims, norm, act, init, out_bias=True, out_norm=True, device=device)
         g_end = nets.init_(nn.Linear(g_backbone_dim, a_dim, bias=True, device=device), out_init)
         e_end = nets.init_(nn.Linear(e_backbone_dim, e_dim, bias=True, device=device), out_init)
@@ -303,7 +303,7 @@ class ModActor(nn.Module):
             head_inp = inp
 
         # Game action stats
-        g_logits = self.g_head(head_inp)
+        g_logits = self.g_head(inp)
         if full_precision:
             g_logits = g_logits.type(torch.float32)
         if temperature != 1:
