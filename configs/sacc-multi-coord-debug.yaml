@@ -13,6 +13,9 @@ env: &game_env
   multi_patch: [2.0]
   coord_conv: true
   show_frame_info: false
+  
+  # For now, 'center' also implies NOOP eye fixation.
+  # If we want center init + eye movement, this will need to change.
   init_eye_pos: random
 
 wm:
