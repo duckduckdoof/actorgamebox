@@ -210,13 +210,13 @@ trainer:
       target_e_ratio_end: 0.10
       target_e_entropy: 1.65
       e_anneal_start: 15000
-      e_anneal_end: 25000
+      e_anneal_end: 45000
       alpha_e_min: 1e-3
       alpha_e_max: 0.2
       alpha_e_lr: 1e-4
       intr_coef: 1.0
       intr_scale: 10.0
-      sacc_cost_coef: 0.80
+      sacc_cost_coef: 1.0
       target_decay: 0.98
       target_returns: false
       target_coef: 1.0

@@ -624,7 +624,7 @@ class ModWorldModel(nn.Module):
                 g_log_probs, _, _, _ = agent.policy.actor.get_stats(y, pos_emb=pos_emb)
                 intr_r = self._idm_rs(y, next_y, stacked_a, stacked_e, g_log_probs)
             elif self.intr_mode == 'ctrl':
-                intr_r = self._ctrl_rs(next_y, norm_eye_pos, stacked_a, stacked_e)
+                intr_r = self._ctrl_rs(next_y, next_norm_eye_pos, stacked_a, stacked_e)
             else:
                 raise ValueError(f"Unknown intr_mode: {self.intr_mode}.")
 
