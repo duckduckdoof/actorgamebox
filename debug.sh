@@ -12,6 +12,8 @@ CONFIG="${4:-base}"
 
 DECODE="${5:-true}"
 
+SEED="${6:-1}"
+
 AGENT_EVAL="${7:-all}"
 
 VERSION="${8:-v6}"
