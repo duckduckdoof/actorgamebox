@@ -13,6 +13,7 @@ env: &game_env
   multi_patch: [2.0]
   coord_conv: true
   show_frame_info: false
+  init_eye_pos: random
 
 wm:
   y_dim: 512

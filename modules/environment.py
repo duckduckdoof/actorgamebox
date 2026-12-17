@@ -106,6 +106,7 @@ def eye_env(
         multi_patch:        list | None                     = None,
         coord_conv:         bool                            = True,
         show_frame_info:    bool                            = False,
+        init_eye_pos:       str                             = "random",
 
         # Make the game or set it up for later
         make: bool = True
@@ -132,7 +133,8 @@ def eye_env(
             patch_size=patch_size,
             mov_scale=mov_scale,
             multi_patch=multi_patch,
-            show_frame_info=show_frame_info
+            show_frame_info=show_frame_info,
+            init_eye_pos=init_eye_pos
         ),
         CoordEyePatchWrapper if coord_conv else None,
         partial(
@@ -236,7 +238,8 @@ class EyePatchWrapper(gym.Wrapper):
             multi_patch:        list[float] | None              = None,
             patch_size:         int | tuple[int, int]           = 64,
             mov_scale:          float                           = 1.0,
-            show_frame_info:    bool                            = False
+            show_frame_info:    bool                            = False,
+            init_eye_pos:       str                             = "random"
         ):
         super().__init__(env)
         self.game_env = env
@@ -262,6 +265,8 @@ class EyePatchWrapper(gym.Wrapper):
             self.obs_shape = (*self.patch_size, self.game_env.observation_space.shape[-1])
             self.multi_patch = None
         self.observation_space = gym.spaces.Box(0, 255, self.obs_shape, dtype=np.uint8)
+
+        self.init_eye_pos = init_eye_pos
 
         # Eye movement map from discrete space.
         self.mov_scale = mov_scale
@@ -409,10 +414,14 @@ class EyePatchWrapper(gym.Wrapper):
         assert self.frame_size ==  self.frame.shape[:2]
 
         # Get initial patch position
-        self.patch_pos = self._rand_patch_pos()
-        # NOOP CENTER TEST
-        # y, x = self._get_bounds()
-        # self.patch_pos = (int(y/2), int(x/2))
+        if self.init_eye_pos == "random":
+            self.patch_pos = self._rand_patch_pos()
+        elif self.init_eye_pos == "center":
+            # NOOP CENTER TEST
+            y, x = self._get_bounds()
+            self.patch_pos = (int(y/2), int(x/2))
+        else:
+            raise ValueError(f"Invalid init eye pos type: {self.init_eye_pos}")
 
         if not self._in_bounds(self.patch_pos[0], self.patch_pos[1]):
             raise ValueError(f"Initial position {self.patch_pos} must be within bounds: {self._get_bounds()}")
