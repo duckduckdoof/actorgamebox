@@ -201,7 +201,7 @@ trainer:
       gamma_extr: 0.997
       gamma_intr: 0.950
       lmbda: 0.95
-      g_entropy_coef: 2e-3
+      g_entropy_coef: 1e-3
       g_warmup: 15000
 
       # SUGARL configs
@@ -216,7 +216,7 @@ trainer:
       alpha_e_lr: 1e-4
       intr_coef: 1.0
       intr_scale: 10.0
-      sacc_cost_coef: 0.8
+      sacc_cost_coef: 1.2
       target_decay: 0.98
       target_returns: false
       target_coef: 1.0
