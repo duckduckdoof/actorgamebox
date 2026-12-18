@@ -377,7 +377,7 @@ class ModActorCriticTrainer:
                 gamma_extr, gamma_intr, lmbda, g_entropy_coef, g_warmup, init_e_entropy,
                 target_e_ratio_start, target_e_ratio_end, target_e_entropy, 
                 e_anneal_start, e_anneal_end, alpha_e_min, alpha_e_max, alpha_e_lr,
-                intr_coef, intr_scale, sacc_cost_coef,
+                extr_coef, intr_coef, intr_scale, sacc_cost_coef,
                 target_decay, target_returns, target_coef, target_every,
                 *, eye_cadence, center_gaze, total_its, rng, autocast, compile_):
 
@@ -394,6 +394,7 @@ class ModActorCriticTrainer:
         self.lmbda = lmbda
         self.g_entropy_coef = g_entropy_coef
         self.g_warmup = g_warmup
+        self.extr_coef = extr_coef
         self.intr_coef = intr_coef
         self.intr_scale = intr_scale
         self.sacc_cost_coef = sacc_cost_coef
@@ -477,7 +478,7 @@ class ModActorCriticTrainer:
                 if it <= self.g_warmup:
                     adv_e = (0.0 * adv_extr_e) + (self.intr_coef * adv_intr)
                 else:
-                    adv_e = (1.0 * adv_extr_e) + (self.intr_coef * adv_intr)
+                    adv_e = (self.extr_coef * adv_extr_e) + (self.intr_coef * adv_intr)
                 reinf_g_loss, _ = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, seq_mask)
                 _, reinf_e_loss = actor.reinforce_loss(actor_stats, a, e, adv_extr, adv_e, e_seq_mask)
 
