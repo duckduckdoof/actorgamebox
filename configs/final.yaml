@@ -214,6 +214,7 @@ trainer:
       alpha_e_min: 1e-3
       alpha_e_max: 0.2
       alpha_e_lr: 1e-4
+      extr_coef: 0.0
       intr_coef: 1.0
       intr_scale: 10.0
       sacc_cost_coef: 1.2
