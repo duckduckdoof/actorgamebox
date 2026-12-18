@@ -183,7 +183,7 @@ trainer:
 
   agent_trainer:
     batch_size: 3072
-    horizon: 10
+    horizon: 7
 
     eval_env:
       <<: *game_env
@@ -214,11 +214,12 @@ trainer:
       alpha_e_min: 1e-3
       alpha_e_max: 0.2
       alpha_e_lr: 1e-4
+      extr_coef: 1.0
       intr_coef: 1.0
       intr_scale: 10.0
       sacc_cost_coef: 1.2
       target_decay: 0.98
-      target_returns: false
+      target_returns: true
       target_coef: 1.0
       target_every: 1
 
