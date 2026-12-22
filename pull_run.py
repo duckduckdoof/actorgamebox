@@ -128,6 +128,10 @@ def main():
         help="WandB run path in the format '<entity>/<project>/<run_id>'.",
     )
     parser.add_argument(
+        "run_name",
+        help="WandB run name (user described).",
+    )
+    parser.add_argument(
         "--step",
         type=int,
         default=None,
@@ -157,17 +161,18 @@ def main():
         history = list(run.scan_history())
 
     # Print stat health
-    for row in history:
-        print_health_report(run.name, row)
+    # for row in history:
+    #     print_health_report(run.name, row)
 
     history_df = pd.DataFrame(history)
+    rname = args.run_name
     suffix = f"_step{args.step}" if args.step is not None else ""
     csv_path = f"tmp/{run.id}_history{suffix}.csv"
 
-    with open(f"tmp/{run.id}_config.json", "w") as f:
+    with open(f"tmp/{rname}_{run.id}_config.json", "w") as f:
         json.dump(config, f, indent=2)
 
-    with open(f"tmp/{run.id}_summary.json", "w") as f:
+    with open(f"tmp/{rname}_{run.id}_summary.json", "w") as f:
         json.dump(summary, f, indent=2)
 
     history_df.to_csv(csv_path, index=False)
@@ -175,12 +180,12 @@ def main():
     if history_df.empty and args.step is not None:
         print(
             f"No rows found where {args.step_key} == {args.step} "
-            f"for run '{run.name}'."
+            f"for run '{rname}: {run.name}'."
         )
     else:
         print(
             f"Saved {len(history_df)} rows and {len(history_df.columns)} columns "
-            f"to {csv_path} for run '{run.name}'."
+            f"to {csv_path} for run {rname}: '{run.name}'."
         )
 
 if __name__ == "__main__":
