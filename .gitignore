@@ -225,4 +225,5 @@ tmp/
 wandb/
 test/
 sandbox/
+checkpoints/
 nohup.out
