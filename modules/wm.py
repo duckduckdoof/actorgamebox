@@ -494,6 +494,8 @@ class ModWorldModel(nn.Module):
         return self.eye_bounds.valid_mask(eye_pos[0], eye_pos[1])
 
     def encode_eye_pos(self, norm_eye_pos: torch.Tensor) -> torch.Tensor:
+        if self.eye_pos_dim == 2:
+            return norm_eye_pos
         angles = norm_eye_pos.float().unsqueeze(-1) * self.pos_freqs
         sin_f = torch.sin(angles).flatten(-2)
         cos_f = torch.cos(angles).flatten(-2)
