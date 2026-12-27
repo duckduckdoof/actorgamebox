@@ -167,12 +167,12 @@ def main():
     history_df = pd.DataFrame(history)
     rname = args.run_name
     suffix = f"_step{args.step}" if args.step is not None else ""
-    csv_path = f"tmp/{run.id}_history{suffix}.csv"
+    csv_path = f"tmp/fig3/{rname}_{run.id}_history{suffix}.csv"
 
-    with open(f"tmp/{rname}_{run.id}_config.json", "w") as f:
+    with open(f"tmp/fig3/{rname}_{run.id}_config.json", "w") as f:
         json.dump(config, f, indent=2)
 
-    with open(f"tmp/{rname}_{run.id}_summary.json", "w") as f:
+    with open(f"tmp/fig3/{rname}_{run.id}_summary.json", "w") as f:
         json.dump(summary, f, indent=2)
 
     history_df.to_csv(csv_path, index=False)
